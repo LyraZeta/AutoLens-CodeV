@@ -1,0 +1,22 @@
+# Generated search results, caches, local verification and backups
+/runs/
+/.runtime/
+
+# Most recent GUI request (use committed examples for reproducible inputs)
+/spec.json
+
+# Regression output
+/tests/aperture_linkage_results.json
+
+# Local credentials and editor / temporary files
+.env
+.env.*
+!.env.example
+*.log
+*.tmp
+*.bak
+*.swp
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

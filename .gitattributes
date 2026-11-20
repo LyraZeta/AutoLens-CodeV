@@ -1,0 +1,6 @@
+# Keep deployed PowerShell / batch / JSON bytes, including UTF-8 BOMs.
+* text=auto
+*.ps1 -text
+*.cmd -text
+*.json -text
+*.md text eol=lf

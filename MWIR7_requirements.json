@@ -1,0 +1,163 @@
+{
+  "document_type": "optical_design_requirements",
+  "schema_name": "MWIR7_requirements",
+  "schema_version": 1,
+  "project": "MWIR7",
+  "prepared_date": "2026-11-12",
+  "value_semantics": {
+    "min_max": "设计要求的上下限；研究脚本中的临时放宽值不作为正式指标",
+    "target": "标称目标或优化目标",
+    "null": "尚未确定或需由设计求解，不代表零值"
+  },
+  "sources": [
+    "C:\\CVUSER\\MWIR_design_requirements.md",
+    "C:\\CVUSER\\MWIR_Scheme7\\MWIR7_Project_Handoff_20261111.md",
+    "C:\\CVUSER\\MWIR_Scheme7\\MWIR7_v20_Repair_Optimize.seq"
+  ],
+  "system": {
+    "type": "axisymmetric_refractive",
+    "object_distance": "infinity",
+    "max_lens_elements": 7,
+    "surface_form": "spherical",
+    "aspheric_surface_count": 0,
+    "baseline_group_elements": [4, 3],
+    "intermediate_image_required": true,
+    "image_surface": "plane",
+    "window_counted_as_lens_element": null
+  },
+  "first_order": {
+    "efl_magnitude_target_mm": 561.4392,
+    "codev_signed_efl_target_mm": -561.4392,
+    "entrance_pupil_diameter_mm": 280,
+    "paraxial_f_number_derived": 2.00514,
+    "design_half_field_deg": 4.8,
+    "design_full_field_deg": 9.6,
+    "ideal_max_image_semi_height_mm": 47.1453669,
+    "efl_acceptance_tolerance_mm": null,
+    "entrance_pupil_acceptance_tolerance_mm": null,
+    "image_height_acceptance_tolerance_mm": null,
+    "note": "保留当前二次成像模型的CODE V焦距负号；F数由焦距幅值/入瞳直径得到"
+  },
+  "spectrum": {
+    "band_um": [2.7, 4.3],
+    "wavelengths_nm": [4300, 3500, 2700],
+    "reference_index_1_based": 2,
+    "reference_wavelength_nm": 3500,
+    "current_spectral_weights": [1, 1, 1],
+    "physical_spectral_weights": null,
+    "note": "等权为当前研究设置；实际目标光谱、透过率和探测器响应加权待定"
+  },
+  "evaluation": {
+    "field_angles_deg": [0, 0.7315, 0.9143, 1.1708, 2.4, 3.36, 4.8],
+    "field_weights": null,
+    "focus_rule": "single_common_nominal_image_plane",
+    "per_field_best_focus_allowed": false,
+    "report_field_ranges": ["detector_active_field", "full_design_field"],
+    "mtf_frequencies_lp_per_mm": [4.4642857, 8.9285714, 17.8571429],
+    "reported_mtf_components": ["RAD", "TAN"]
+  },
+  "detector": {
+    "array_pixels_xy": [640, 512],
+    "pixel_pitch_um_xy": [28, 28],
+    "active_size_mm_xy": [17.92, 14.336],
+    "ideal_full_fov_deg_xy": [1.8286098, 1.4629325],
+    "ideal_diagonal_full_fov_deg": 2.3416359,
+    "nyquist_frequency_lp_per_mm": 17.8571429,
+    "photosensitive_size_um_xy": null,
+    "fill_factor": null,
+    "maximum_chief_ray_angle_deg": null,
+    "detector_model": null,
+    "detector_temperature_c": null,
+    "note": "探测器使用中央视场；有效光敏尺寸不能由28微米像元间距直接代替"
+  },
+  "image_quality": {
+    "system_mtf_at_nyquist_min": 0.3,
+    "system_mtf_includes_pixel_response": true,
+    "mtf_acceptance_field_scope": null,
+    "mtf_acceptance_spectral_and_direction_aggregation": null,
+    "distortion_abs_max_percent": 0.5,
+    "distortion_reference": "固定目标焦距的理想直线投影 h=f*tan(theta)，须保留一致的有符号坐标约定",
+    "distortion_acceptance_field_scope": null,
+    "distortion_acceptance_wavelength_rule": null,
+    "geometric_effective_ray_fraction_target": 0.8,
+    "geometric_effective_ray_fraction_min": 0.7,
+    "geometric_ray_fraction_definition": "采用统一入瞳采样及光线权重归一化；不等同相对照度或已发射光线的追迹成功率",
+    "relative_illumination_min": null,
+    "max_rms_wavefront_waves": null,
+    "max_rms_spot_diameter_mm": null,
+    "encircled_energy_requirement": null,
+    "field_curvature_limit_mm": null,
+    "chromatic_aberration_limit_mm": null
+  },
+  "mechanical": {
+    "ttl_mm": {
+      "min": 550,
+      "max": 1100,
+      "target": 800
+    },
+    "ttl_reference": "第一折射面顶点至像面",
+    "last_refracting_vertex_to_image_mm": {
+      "min": 60,
+      "max": 220,
+      "target": 150
+    },
+    "image_mechanical_clearance_min_mm": 30,
+    "element_center_thickness_mm": {
+      "min": 12,
+      "max": 45
+    },
+    "element_full_aperture_thickness_min_mm": 8,
+    "element_max_to_min_thickness_ratio_max": 4,
+    "effective_diameter_to_center_thickness_ratio_max": 20,
+    "adjacent_lens_center_air_gap_mm": {
+      "min": 6,
+      "max": 160
+    },
+    "adjacent_lens_full_aperture_air_clearance_min_mm": 5,
+    "total_glass_center_thickness_max_mm": 190,
+    "effective_aperture_surface_slope_max_deg": 45,
+    "initial_profile_check_samples": 33,
+    "profile_check_note": "极值、小间隙附近加密；按实际重叠有效口径检查厚度和净隙"
+  },
+  "cold_stop": {
+    "location": "after_last_powered_surface",
+    "shape": "circular",
+    "stop_to_focal_plane_mm": {
+      "min": 100,
+      "max": 170,
+      "target": 140
+    },
+    "last_powered_surface_to_stop_clearance_min_mm": 10,
+    "clearance_reference": "最后有光焦度面全有效口径内最靠近像面的轮廓至冷光阑平面，沿传播方向为正",
+    "clear_diameter_mm": null,
+    "diameter_status": "由瞳成像关系求解以满足280mm入瞳；280mm不是冷光阑孔径",
+    "pupil_matching_tolerance": null,
+    "cold_shield_efficiency_min": null,
+    "dewar_and_window_interface": null
+  },
+  "environment": {
+    "nominal_design_temperature_c": 22,
+    "nominal_pressure_atm": 1,
+    "operating_temperature_range_c": null,
+    "storage_temperature_range_c": null,
+    "focusing_and_athermalization_requirement": null,
+    "note": "22°C及3500nm参考波长采用后续确认设置，覆盖原始任务书20°C及2700nm"
+  },
+  "materials": {
+    "historical_research_candidates": ["Si", "Ge", "ZnS", "ZnSe"],
+    "final_allowed_grades": null,
+    "fixed_material_sequence_required": false,
+    "policy": "结合带内性能、口径厚度、供应、加工和镀膜成本选材；硅和锗均可接受",
+    "transmission_min": null,
+    "coating_model": null,
+    "stray_light_ghost_and_narcissus_limits": null
+  },
+  "tolerancing": {
+    "selected_grade": "Q5",
+    "budget_source": "C:\\CVUSER\\MWIR_Scheme7\\v16_Support\\MWIR7_v16_Q5_SourceBudget.json",
+    "final_compensators": null,
+    "final_compensation_ranges": null,
+    "final_yield_target": null,
+    "note": "Q5为已选等级；预算文件中的分布、632.8nm检验波长及零补偿器属于研究模型假设，尚非最终成品验收规则"
+  }
+}
