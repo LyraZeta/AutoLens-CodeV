@@ -1,0 +1,481 @@
+{
+  "schema_version": 2,
+  "document_type": "autolens_run_request",
+  "requirements": {
+    "document_type": "optical_design_requirements",
+    "schema_name": "YutongCup2026_Problem2_requirements",
+    "schema_version": 1,
+    "project": "YutongCup2026_P2_AR_8mm_trial",
+    "prepared_date": "2026-11-12",
+    "sources": [
+      {
+        "document": "第十四届全国大学生光电设计竞赛“宇瞳杯”光学设计赛道通知",
+        "issuing_body": "全国大学生光电设计竞赛光学设计赛道分委员会",
+        "document_number": "〔2026〕1号",
+        "published_date": "2026-03-01",
+        "problem_number": 2,
+        "problem_title": "AR眼镜拍摄镜头设计",
+        "pages": [
+          5,
+          6,
+          7
+        ],
+        "url": "https://lxy.xsyu.edu.cn/fujian2-guanyudishisijiequanguodaxueshengguangdianshejijingsaiyutongbeiguangxueshejisaidaodetongzhi.pdf",
+        "hosting_institution": "西安石油大学理学院"
+      }
+    ],
+    "value_semantics": {
+      "requirement_values": "正式数值依据上述通知；未给定的量不编造为比赛要求。",
+      "runtime_choices": "固定8mm焦距、8片搜索上限、角视场和名义温压是本次试跑选择，详见notes。",
+      "strict_comparisons": "MTF使用严格大于；JSON中的comparison保留原题>符号。",
+      "null": "未给定或当前没有可正确对应的执行门限，不表示零或已通过。"
+    },
+    "notes": {
+      "purpose": "用于AutoLens 0.3导入和初始结构搜索测试；当前程序不能完成本赛题全部自动验收。",
+      "source_version": "采用2026-03-01通知；没有取得可核验的后续勘误，不声称三处原文歧义已解决。",
+      "runtime_choices": [
+        {
+          "path": "first_order.codev_signed_efl_target_mm",
+          "value": 8,
+          "reason": "原题要求焦距尽量长，未给固定焦距。当前后端要求固定EFL，先以8mm试跑，不代表最优焦距。"
+        },
+        {
+          "path": "system.max_lens_elements",
+          "value": 8,
+          "reason": "原题不限制片数；8是此次计算资源上限，当前程序按材料段计数，含保护片。"
+        },
+        {
+          "path": "system.object_distance",
+          "value": "infinity",
+          "reason": "按远处演出/运动场景采用无穷远物方，原题未给数值物距。"
+        },
+        {
+          "path": "spectrum.reference_wavelength_nm",
+          "value": 546,
+          "reason": "为软件选定的参考波长；原题只列五个波长及权重，没有另指定主波长。"
+        },
+        {
+          "path": "evaluation.field_angles_deg",
+          "ideal_image_heights_mm": [
+            0,
+            1.9,
+            2.7,
+            2.73,
+            3.8,
+            3.9
+          ],
+          "rule": "theta=atan(ideal_image_height_mm/8mm)",
+          "reason": "纳入设计MTF的φ5.4、公差MTF的φ5.46、芯片φ7.6及设计像面φ7.8；1.9mm为补充采样。实际像高会受畸变影响，不能用理想角度换算替代实像面覆盖验证。"
+        },
+        {
+          "path": "environment",
+          "nominal_design_temperature_c": 22,
+          "nominal_pressure_atm": 1,
+          "reason": "当前程序的名义环境选择；赛题二没有指定全温区。"
+        },
+        {
+          "path": "image_quality.distortion_acceptance_wavelength_rule",
+          "value": "worst_case_all_wavelengths",
+          "reason": "原题未规定波长汇总；本次试跑采用全部已给波长的最差值。"
+        },
+        {
+          "path": "evaluation.reported_mtf_components",
+          "value": [
+            "RAD",
+            "TAN"
+          ],
+          "reason": "同时输出两个方向；原题没有明确S/T汇总方式，不能据此自行认定比赛验收口径。"
+        },
+        {
+          "path": "mechanical.ttl_reference",
+          "value": "first_refracting_vertex_to_image_plane",
+          "reason": "本次按第一折射面顶点至共同像面评价总长；赛题未进一步说明参考面。"
+        }
+      ],
+      "current_backend_limits": [
+        "当前固定EFL求解，不自动完成以焦距最大、重量最小为目标的外层搜索，也不计算比赛得分。",
+        "球面起点生成器仍只生成球面；surface_form允许球面或非球面不代表已实现非球面自动设计。",
+        "不同场点、不同频率的MTF正式门限保存在image_quality.mtf_design_requirements；0.3不会将其自动转换成原生MTF目标或通过判定。",
+        "本文件不设置Nyquist处的统一MTF门限；先由现有波前/几何目标寻找起点，另外输出500、600、625lp/mm的光学MTF供核查。",
+        "0.3不会自动插入并核实0.3mm H-k9L保护片，光学后焦的含保护片定义也尚无对应完整验收；相关要求独立保留，未写成最后模型面至像面的空气间隙。",
+        "相对照度不能用几何有效光线比例代替。",
+        "指定比赛材料库的具体版本和CODE V牌号映射尚未核对；final_allowed_grades为空仅允许软件产生试跑候选，不代表材料合规。",
+        "真实像面覆盖、重量、公差后MTF、加工装调与鬼像要求保留为待验证项；报告不得据此宣称完整比赛达标。"
+      ],
+      "original_document_ambiguities": [
+        {
+          "item": "MTF场点",
+          "design_field_diameter_mm": 5.4,
+          "post_tolerance_field_diameter_mm": 5.46,
+          "status": "按原文分别保留，未合并。"
+        },
+        {
+          "item": "鬼像阈值",
+          "original_expression": "1*10e-6",
+          "literal_arithmetic_value": 1e-05,
+          "status": "按字面可读为1e-5，但原意未经更正确认；不改写成1e-6。"
+        },
+        {
+          "item": "必须满足项编号",
+          "listed_indices": [
+            2,
+            3,
+            4,
+            5,
+            7,
+            11,
+            12,
+            14
+          ],
+          "available_major_metric_indices": [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12
+          ],
+          "status": "原文引用第14项但主要指标只列至12项；不自行补题。"
+        }
+      ],
+      "competition_scoring": {
+        "mandatory_major_metric_indices_as_printed": [
+          2,
+          3,
+          4,
+          5,
+          7,
+          11,
+          12,
+          14
+        ],
+        "mandatory_failure_result": "零分",
+        "other_unmet_items": "适当扣分，原文没有逐项扣分公式。",
+        "focal_length_preference": {
+          "priority_difference_mm": 0.3,
+          "when_difference_at_least_threshold": "优先焦距更长的方案。",
+          "when_difference_within_threshold": "综合焦距与重量；原文没有给出数值评分函数。",
+          "boundary_note": "原文同时使用0.3mm及以上与0.3mm以内，恰好0.3mm处口径需由组委会解释。"
+        },
+        "general_score_allocation": {
+          "project_report": 20,
+          "metric_achievement": 50,
+          "feasibility": 30
+        },
+        "automatic_competition_score_implemented": false
+      }
+    },
+    "system": {
+      "type": "axisymmetric_refractive",
+      "object_distance": "infinity",
+      "image_surface": "plane",
+      "surface_form": "spherical_or_aspherical",
+      "aspheric_surface_count": null,
+      "intermediate_image_required": false,
+      "window_counted_as_lens_element": true,
+      "notes": "原题不限镜片数量和种类；本示例12片仅为试跑搜索上限，最小镜片数不设额外下限。没有额外添加至少一片成像玻璃镜片等赛题一的条件。",
+      "max_lens_elements": 12,
+      "min_lens_elements": null
+    },
+    "first_order": {
+      "efl_acceptance_tolerance_mm": null,
+      "focal_length_design_objective": "maximize",
+      "competition_f_number_range": {
+        "min": 1.7,
+        "max": 1.9
+      },
+      "notes": "正式目标是尽量长焦；F数正式范围1.7至1.9，MTF表指定F/1.8。14mm和相应角视场为本示例固定焦距试跑值。",
+      "codev_signed_efl_target_mm": 14,
+      "efl_magnitude_target_mm": 14,
+      "paraxial_f_number_derived": 1.8,
+      "entrance_pupil_diameter_mm": 7.777777777777778,
+      "design_half_field_deg": 15.566317824856815,
+      "design_full_field_deg": 31.13263564971363,
+      "ideal_max_image_semi_height_mm": 3.9000000000000004
+    },
+    "spectrum": {
+      "band_um": [
+        0.436,
+        0.656
+      ],
+      "wavelengths_nm": [
+        656,
+        587,
+        546,
+        486,
+        436
+      ],
+      "reference_index_1_based": 3,
+      "reference_wavelength_nm": 546,
+      "current_spectral_weights": [
+        1,
+        2,
+        3,
+        2,
+        1
+      ],
+      "notes": "按CODE V要求从长波到短波排列，权重与原题一一对应。"
+    },
+    "evaluation": {
+      "field_weights": [
+        1,
+        1,
+        1,
+        1,
+        1,
+        1
+      ],
+      "focus_rule": "single_common_nominal_image_plane",
+      "per_field_best_focus_allowed": false,
+      "reported_mtf_components": [
+        "RAD",
+        "TAN"
+      ],
+      "notes": "500与600lp/mm来自赛题MTF表；625lp/mm来自0.8µm采样间距推导的Nyquist，仅作为附加诊断频率。 由像高换算的场角保留10位小数，避免GUI数值格式转换造成无意义的微小覆盖记录。",
+      "mtf_frequencies_lp_per_mm": [
+        500,
+        600,
+        625
+      ],
+      "field_angles_deg": [
+        0,
+        7.728636995972662,
+        10.915882431722897,
+        11.034209003249801,
+        15.185837262169706,
+        15.566317824856815
+      ]
+    },
+    "detector": {
+      "pixel_pitch_um_xy": [
+        0.8,
+        0.8
+      ],
+      "maximum_chief_ray_angle_deg": 10,
+      "active_image_circle_diameter_mm": 7.6,
+      "design_image_circle_diameter_mm": 7.8,
+      "chief_ray_angle_acceptance_image_circle_diameter_mm": 7.8,
+      "array_pixels_xy": null,
+      "active_size_mm_xy": null,
+      "photosensitive_size_um_xy": null,
+      "fill_factor": null,
+      "notes": "题目给圆形尺寸，未给矩形长宽或像素阵列数；不把φ7.6当成7.6×7.6mm。将0.8µm作为像素采样间距计算Nyquist，不推定光敏面积。CRA在φ7.8mm设计范围内检查。",
+      "nyquist_frequency_lp_per_mm": 625
+    },
+    "image_quality": {
+      "system_mtf_at_nyquist_min": null,
+      "system_mtf_includes_pixel_response": false,
+      "mtf_acceptance_field_scope": null,
+      "mtf_acceptance_spectral_and_direction_aggregation": null,
+      "mtf_design_requirements": [
+        {
+          "image_height_mm": 0,
+          "image_circle_diameter_mm": 0,
+          "frequency_lp_per_mm": 600,
+          "comparison": ">",
+          "threshold": 0.25,
+          "f_number": 1.8
+        },
+        {
+          "image_height_mm": 2.7,
+          "image_circle_diameter_mm": 5.4,
+          "frequency_lp_per_mm": 500,
+          "comparison": ">",
+          "threshold": 0.25,
+          "f_number": 1.8
+        }
+      ],
+      "distortion_abs_max_percent": 3,
+      "distortion_reference": "fixed_target_efl_tan_field",
+      "distortion_acceptance_field_scope": "full_design_field_all_samples",
+      "distortion_acceptance_wavelength_rule": "worst_case_all_wavelengths",
+      "relative_illumination_min": 0.4,
+      "relative_illumination_acceptance_image_circle_diameter_mm": 7.8,
+      "geometric_effective_ray_fraction_min": null,
+      "max_rms_wavefront_waves": null,
+      "max_rms_spot_diameter_mm": null,
+      "ghost_analysis": {
+        "required": true,
+        "illumination_angular_range_deg": 90,
+        "relative_energy_comparison": "<",
+        "relative_energy_limit_expression_as_printed": "1*10e-6",
+        "relative_energy_limit_confirmed_numeric": null,
+        "notes": "原题未说明90°是全角、半角或角度区间，也未给归一化细节；保留原表述，待正式口径确认。"
+      },
+      "notes": "畸变限为−3%至+3%。原题MTF未要求乘像元响应，因此输出光学MTF。没有用任意RMS阈值或统一625lp/mm阈值替换两个正式MTF门限。"
+    },
+    "mechanical": {
+      "ttl_mm": {
+        "max": 15
+      },
+      "ttl_reference": "first_refracting_vertex_to_image_plane",
+      "element_full_aperture_thickness_min_mm": 0.3,
+      "last_surface_to_image_min_mm": null,
+      "last_refracting_vertex_to_image_mm": null,
+      "optical_back_focus_requirement": {
+        "min_mm": 2.5,
+        "includes_sensor_cover_glass": true,
+        "reference_definition": "原题称光学后焦且注明含保护玻璃；具体参考面及与空气等效光程的关系未另行给出。",
+        "notes": "不得将这一数值直接解释为保护玻璃最后一面至像面的空气间隙。"
+      },
+      "sensor_cover_glass_requirement": {
+        "required": true,
+        "thickness_mm": 0.3,
+        "material_name_as_printed": "H-k9L",
+        "codev_catalog_mapping": null,
+        "included_in_optical_back_focus": true,
+        "notes": "保留原牌号；未擅自使用BK7或N-BK7替代。当前生成器不会自动插入这片保护玻璃。"
+      },
+      "lens_mass_design_requirement": {
+        "objective": "minimize",
+        "radial_allowance_each_side_mm": 0.3,
+        "include_chamfer": false,
+        "notes": "计重时每片镜片单边径向预留0.3mm，忽略倒角；题目没有给总重量上限。"
+      },
+      "manufacturing_requirement": {
+        "lenses_manufacturable": true,
+        "assembly_and_alignment_feasible": true
+      },
+      "notes": "0.3mm全口径最小厚度与0.3mm计重径向余量是不同要求。"
+    },
+    "cold_stop": {},
+    "environment": {
+      "nominal_design_temperature_c": 22,
+      "nominal_pressure_atm": 1,
+      "operating_temperature_range_c": null,
+      "notes": "赛题二未给温区；没有套用赛题一的−40至+65°C条件。"
+    },
+    "materials": {
+      "final_allowed_grades": null,
+      "fixed_material_sequence_required": false,
+      "competition_material_library_requirement": {
+        "use_only_provided_library": true,
+        "download_portal": "http://gxsjsd.moocollege.com/home",
+        "version": null,
+        "codev_mapping_verified": false
+      },
+      "policy": "正式方案只可使用比赛提供材料库中的材料；当前试跑候选的牌号须另行对照验证。"
+    },
+    "tolerancing": {
+      "required_analysis": [
+        "surface_form",
+        "decenter",
+        "tilt"
+      ],
+      "post_tolerance_mtf_requirements": [
+        {
+          "image_height_mm": 0,
+          "image_circle_diameter_mm": 0,
+          "frequency_lp_per_mm": 600,
+          "comparison": ">",
+          "threshold": 0.15,
+          "f_number": 1.8
+        },
+        {
+          "image_height_mm": 2.73,
+          "image_circle_diameter_mm": 5.46,
+          "frequency_lp_per_mm": 500,
+          "comparison": ">",
+          "threshold": 0.15,
+          "f_number": 1.8
+        }
+      ],
+      "final_compensators": null,
+      "final_compensation_ranges": null,
+      "final_yield_target": null,
+      "notes": "题目要求公差分析，但未给各公差量、分布、补偿器或良率；不得自动套用MWIR7的Q5预算。"
+    },
+    "structure": {
+      "enabled": true,
+      "architecture": "auto",
+      "stop_position": "auto",
+      "limits": {
+        "max_surface_slope_deg": null,
+        "max_incidence_angle_deg": null,
+        "max_ray_bend_deg": null,
+        "max_power_concentration_ratio": null,
+        "max_power_cancellation_ratio": null,
+        "min_stop_clearance_mm": null
+      }
+    }
+  },
+  "search": {
+    "max_candidates": 6,
+    "keep_top": 3,
+    "time_budget_s": 300,
+    "codev_home": "C:\\CODEV2026",
+    "seed_dirs": [],
+    "seed_files": [],
+    "catalog_pool_size": 120,
+    "random_seed": 20261112,
+    "optimization_cycles": 2,
+    "refinement_rounds": 2,
+    "optimization_nrd": 24,
+    "verification_nrd": 60,
+    "ray_rings": 3,
+    "ray_angles": 16,
+    "generated_candidates": 4,
+    "max_stage_seconds": 60,
+    "discover_project_seeds": false,
+    "material_variants": 1,
+    "curriculum_apertures": [
+      0.5,
+      0.75,
+      1
+    ]
+  },
+  "source": {
+    "path": "../YutongCup2026_Problem2.json",
+    "sha256": "2FA141AE3C7153990490058EBECB7726C75FFC16CB008A77C8199438AEADB6BD"
+  },
+  "overrides": [
+    {
+      "field": "efl_mm",
+      "old": 8,
+      "new": 14
+    },
+    {
+      "field": "max_elements",
+      "old": 8,
+      "new": 12
+    },
+    {
+      "field": "entrance_pupil_mm",
+      "old": 4.44444444444444,
+      "new": 7.777777777777778,
+      "reason": "derive_from_fixed_gui_f_number_and_efl"
+    },
+    {
+      "field": "half_field_deg",
+      "old": 25.9892335838,
+      "new": 15.566317824856815,
+      "reason": "preserve_design_image_circle"
+    },
+    {
+      "field": "fields_deg",
+      "old": [
+        0,
+        13.3602184448,
+        18.6495387541,
+        18.8422071383,
+        25.4077181089,
+        25.9892335838
+      ],
+      "new": [
+        0,
+        7.728636995972662,
+        10.915882431722897,
+        11.034209003249801,
+        15.185837262169706,
+        15.566317824856815
+      ],
+      "reason": "preserve_each_ideal_image_height"
+    }
+  ]
+}
