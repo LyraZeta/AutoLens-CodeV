@@ -14,6 +14,47 @@ function Write-ALJson($Value,[string]$Path) {
     [IO.File]::WriteAllText($tmp,($Value|ConvertTo-Json -Depth 64),$script:ALUtf8)
     Move-Item -LiteralPath $tmp -Destination $Path -Force
 }
+function Assert-AL2RunDirectoryAvailable {
+    param([string]$Directory,[string]$ConfigPath)
+    # GUI workers start with their input snapshot and redirected logs already in place.
+    # An early cancel.request also belongs to the starting worker.
+    $jsonFiles = @('status.json','results.json','normalized_request.json','source_summary.json','session.json')
+    $pendingFiles = @($jsonFiles + 'effective_request.json' | ForEach-Object { $_ + '.tmp' })
+    $artifacts = $jsonFiles + $pendingFiles + @('report.html','codev.log','.codev','candidates','generated')
+    $snapshot = Join-Path $Directory 'effective_request.json'
+    foreach ($path in [IO.Directory]::EnumerateFileSystemEntries($Directory)) {
+        $name = [IO.Path]::GetFileName($path)
+        if ($name -in $artifacts) {
+            throw "Output already contains a search artifact ($name). Choose a new run directory."
+        }
+        if ($name -eq 'effective_request.json' -and
+            (-not [IO.File]::Exists($snapshot) -or -not $ConfigPath -or
+             $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($ConfigPath) -ne $snapshot)) {
+            throw 'Output already contains a different request snapshot. Choose a new run directory.'
+        }
+    }
+}
+function Open-AL2RunLock {
+    param([string]$Directory,[string]$ConfigPath)
+    # Reject a known run before touching its modification time (used by GUI history).
+    if ([IO.Directory]::Exists($Directory)) { Assert-AL2RunDirectoryAvailable $Directory $ConfigPath }
+    [void][IO.Directory]::CreateDirectory($Directory)
+    $lockPath = Join-Path $Directory '.autolens.lock'
+    try {
+        $lock = [IO.FileStream]::new($lockPath, [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::DeleteOnClose)
+    } catch [IO.IOException] {
+        throw "Could not reserve output directory '$Directory'. Choose a new run directory. $($_.Exception.Message)"
+    }
+    try {
+        # Another worker could have finished between inspection and lock acquisition.
+        Assert-AL2RunDirectoryAvailable $Directory $ConfigPath
+        return $lock
+    } catch {
+        $lock.Dispose()
+        throw
+    }
+}
 function ConvertTo-ALHtml($Text){return [Net.WebUtility]::HtmlEncode([string]$Text)}
 function Write-AL2Log([string]$Text) {
     if($script:AL2RunDir){[IO.File]::AppendAllText((Join-Path $script:AL2RunDir 'codev.log'),((Get-Date).ToString('o')+' '+$Text+"`r`n"),$script:ALUtf8)}

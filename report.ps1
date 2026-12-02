@@ -144,6 +144,34 @@ function Get-AL4RSourceDiagnosticsHtml {
     if($path){$s+='<p>'+(Get-AL2RLink $path '查看完整生成诊断 JSON')+'</p>'}
     return $s+'</div>'
 }
+function Get-AL2RSearchQueueHtml {
+    param($SourceSummary)
+    $duplicates = Get-AL2RValue $SourceSummary 'duplicate_sources_skipped'
+    if ($null -eq $duplicates) { return '' }
+    $queue = @(Get-AL2RValue $SourceSummary 'queue_selection' @())
+    $restarts = @($queue | Where-Object { $_.variant_index -gt 0 }).Count
+    $html = '<details open><summary>多起点搜索与精修</summary><p>已跳过重复来源 '+(ConvertTo-AL2RHtml $duplicates)+' 条。本轮计划计算 '+($queue.Count - $restarts)+' 个基础起点、'+$restarts+' 个材料重启。</p>'
+    $refinement = Get-AL2RValue $SourceSummary 'refinement'
+    $rounds = @{}
+    if ($null -ne $refinement) {
+        $html += '<p>精修轮数已用 '+(ConvertTo-AL2RHtml $refinement.rounds_attempted)+' / '+(ConvertTo-AL2RHtml $refinement.round_budget)+'。</p>'
+        foreach ($item in $refinement.candidates) { $rounds[$item.id] = $item.rounds_attempted }
+    }
+    if ($queue.Count -gt 0) {
+        $origins = @{seed_files='指定文件';discovered_seed='发现的种子';catalog='静态库';generator='生成器';material_restart='材料重启'}
+        $html += '<div class="table-scroll"><table><thead><tr><th>排队顺序</th><th>来源</th><th>起点 ID</th><th>材料重启序号</th><th>实际精修轮数</th></tr></thead><tbody>'
+        foreach ($row in $queue) {
+            $origin = $origins[[string]$row.origin]
+            if (-not $origin) { $origin = $row.origin }
+            $used = if ($null -eq $refinement) { '—' } else { [int]$rounds[$row.id] }
+            $variant = if ($row.variant_index -gt 0) { $row.variant_index } else { '—' }
+            $cells = @($row.slot,$origin,$row.base_id,$variant,$used) | ForEach-Object { '<td>'+ (ConvertTo-AL2RHtml $_) +'</td>' }
+            $html += '<tr>'+($cells -join '')+'</tr>'
+        }
+        $html += '</tbody></table></div>'
+    }
+    return $html+'</details>'
+}
 function Get-AL2RObjectTable {
     param($Object)
     if($null -eq $Object){return '<p class="muted-text">未提供。</p>'}
@@ -153,6 +181,19 @@ function Get-AL2RObjectTable {
     $s='<table class="compact"><tbody>'
     foreach($p in $pairs){if($p.Value -is [array] -and $p.Value.Count -gt 20){$s+='<tr><th>'+(ConvertTo-AL2RHtml $p.Name)+'</th><td>共 '+$p.Value.Count+' 项；完整值见 JSON。</td></tr>'}else{$s+='<tr><th>'+(ConvertTo-AL2RHtml $p.Name)+'</th><td>'+(Format-AL2RValue $p.Value)+'</td></tr>'}}
     return $s+'</tbody></table>'
+}
+function Get-AL2RTradeoffHtml($Tradeoff) {
+    if ($null -eq $Tradeoff) { return '' }
+    $rows = @($Tradeoff.front)
+    if ($rows.Count -eq 0) {
+        return '<p class="caption">暂无同时通过独立复核、光学验收并具备可比总长和全场 RMS 数据的候选。</p>'
+    }
+    $html = '<h3>总长与最差场波前 RMS</h3><p class="caption">在 '+(ConvertTo-AL2RHtml $Tradeoff.eligible_count)+' 个可比的验收通过候选中，下列处方各自在总长或像质上保留优势。两项均取越小越好。RMS 取同一请求、相同复核采样下各场多色波前误差的最大值。指标完全相同的候选并列。</p>'
+    $html += '<div class="table-scroll"><table><thead><tr><th>候选 ID</th><th>总长 / mm</th><th>最差场 RMS / waves</th></tr></thead><tbody>'
+    foreach ($row in $rows) {
+        $html += '<tr><th>'+(ConvertTo-AL2RHtml $row.id)+'</th><td>'+(Format-AL2RNumber $row.ttl_mm)+'</td><td>'+(Format-AL2RNumber $row.worst_field_rms_waves)+'</td></tr>'
+    }
+    return $html+'</tbody></table></div>'
 }
 function Get-AL2RConstraintHtml {
     param($Constraints)
@@ -432,8 +473,10 @@ function Write-AL2Report {
     $jsonLink=Get-AL2RLink ([IO.Path]::GetFileName($dataPath)) '下载完整报告 JSON（保留全部数值）'
     $globalWarnings=Get-AL2RMessagesHtml @(Get-AL2RValue $Report 'warnings' @())
     $sources=Get-AL2RObjectTable (Get-AL2RValue $Report 'source_summary')
-    $sourceDiagnosticsHtml=Get-AL4RSourceDiagnosticsHtml (Get-AL2RValue $Report 'source_summary')
+    $sourceSummary=Get-AL2RValue $Report 'source_summary'
+    $sourceDiagnosticsHtml=(Get-AL2RSearchQueueHtml $sourceSummary)+(Get-AL4RSourceDiagnosticsHtml $sourceSummary)
     $counts=Get-AL2RObjectTable (Get-AL2RValue $Report 'counts')
+    $tradeoffHtml=Get-AL2RTradeoffHtml (Get-AL2RValue $Report 'verified_tradeoff')
     $policyHtml='';$policy=Get-AL2RValue $Spec 'structure';$plan=Get-AL2RValue $Spec 'architecture_plan'
     if($null -ne $policy){
         $planSummary=[ordered]@{};foreach($key in @('family','supported','reason','min_elements','max_elements','stop_position','limits')){$value=Get-AL2RValue $plan $key;if($null -ne $value){$planSummary[$key]=$value}}
@@ -449,7 +492,7 @@ function Write-AL2Report {
 </style></head><body><main>
 <header><p class="eyebrow">AUTOLENS / CODE V · SEARCH &amp; VERIFICATION</p><h1>$name · 初始结构搜索报告</h1><p class="subtitle">$stateBadge · 开始：$started · 用时：$elapsed s</p><p>$reason</p>$summaryNotice<p class="caption">结构可用与光学验收分别判断。近轴生成结果、运行完成、内部 best 快照或较低评分均不能替代完整孔径、全部指定场点和真实材料的独立证据。</p><div class="overview"><div><strong>$($ordered.Count)</strong><span>已记录候选</span></div><div><strong>$usableCount</strong><span>结构可用 / 可作为起点</span></div><div><strong>$feasible</strong><span>光学验收项通过</span></div><div><strong>$unusableCount / $unknownCount</strong><span>结构不可用 / 未完成评价</span></div></div><nav class="file-links">$jsonLink</nav></header>
 <section><h2>本轮条件与来源</h2>$sourceDiagnosticsHtml$policyHtml$assumptionHtml$globalWarnings<details><summary>来源检索与生成统计</summary>$sources$counts</details></section>
-<section><h2>可用初始结构</h2><p class="caption">仅通过结构门禁且有匹配公开处方的候选进入本表；再按最终光学状态与评分排序。评分包括正式约束缺口、缺测惩罚、很小的 RMS 排序项和单独列明的结构修复项。复载与加密采样参与验收但不重复计分。可用起点的像质仍可能未达标。</p>$tableHead$summaryRows</tbody></table></div></section>
+<section><h2>可用初始结构</h2><p class="caption">仅通过结构门禁且有匹配公开处方的候选进入本表；再按最终光学状态与评分排序。评分包括正式约束缺口、缺测惩罚、很小的 RMS 排序项和单独列明的结构修复项。复载与加密采样参与验收但不重复计分。可用起点的像质仍可能未达标。</p>$tableHead$summaryRows</tbody></table></div>$tradeoffHtml</section>
 $usableSections
 $diagnosticHtml
 <footer>所有曲线与处方轮廓来自本轮记录。显示值经过排版舍入；完整数值、全部阶段、约束和复核对象保存在随附 JSON。标称成像与几何评价不自动涵盖公差良率、温变、镀膜透过率、杂散光或冷屏效率；这些要求的实际状态以约束记录为准。</footer>

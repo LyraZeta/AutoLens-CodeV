@@ -1,24 +1,25 @@
 # AutoLens 0.4 — 光学初始结构自动搜索
 
-运行环境：Windows PowerShell 5.1、.NET Framework、已安装且许可证可用的 CODE V 2026。默认 CODE V 安装目录为 `C:\CODEV2026`，可通过运行请求中的 `search.codev_home` 修改。
+AutoLens 运行于 Windows PowerShell 5.1 和 .NET Framework。命令行 `Standalone` 可以独立追迹并优化可见光球面镜头，`Inspect` 可以离线检查请求与静态处方。原生 `Search` 和 GUI 发起的搜索需要安装 CODE V 2026 并具备可用许可证。默认安装目录为 `C:\CODEV2026`，可通过请求中的 `search.codev_home` 修改。
 
-AutoLens 将设计指标转换为可执行的搜索任务，组合**本机已有处方、原创球面结构生成、多起点 CODE V 局部优化和独立复核**，输出原生 LEN/SEQ、逐项约束结果、共同像面 MTF 和比较报告。完整 JSON 的隐藏指标会保留，不必逐个填入窗口。
+原生搜索将设计指标转换为可执行的搜索任务，组合**本机已有处方、原创球面结构生成、多起点 CODE V 局部优化和独立复核**，输出原生 LEN/SEQ、逐项约束结果、共同像面 MTF 和比较报告。完整 JSON 的隐藏指标会保留，不必逐个填入窗口。
 
 **搜索结束不等于找到合格结构。** 默认预算用于先探索起点与约束缺口，增加预算也不保证存在或找到满足所有指标的解。0.4 分开报告“结构可用”和“光学验收通过”：只有结构门禁通过且保存了对应处方，才进入可用初始结构列表；失败或缺证据的处方只供诊断，评分最低也不会成为推荐。
 
-实现接口见 [入口](AutoLens.ps1)、[请求模型](request.ps1)、[搜索流程](search.ps1)、[生成器](synthesis.ps1)、[实际评价](metrics.ps1) 和 [报告](report.ps1)。不需要 Python、PyTorch、CUDA、Node.js 或 pip 包；真实光学计算和局部优化需要 CODE V 的可用许可。
+工程可直接使用 Windows PowerShell 5.1 和 .NET Framework，无需安装 Python 或 GPU 工具链。实现见 [入口](AutoLens.ps1)、[请求模型](request.ps1)、[独立球面追迹器](standalone_tracer.cs)、[独立优化流程](standalone.ps1)、[原生搜索](search.ps1)、[生成器](synthesis.ps1)、[原生评价](metrics.ps1) 和 [报告](report.ps1)。
 
 ## 从 GitHub 获取并运行
 
-本仓库保存 AutoLens 0.4 的 **PowerShell + CODE V 实现**，包括焦距/F 数/入瞳直径联动修复、像面与视场联动，以及可选最小镜片数约束。
+本仓库保存 AutoLens 0.4 的独立几何光学后端与 CODE V 原生后端，支持焦距/F 数/入瞳直径联动、像面与视场联动，以及可选最小镜片数约束。
 
 1. 将仓库克隆或下载到任意可写目录，保持文件的相对位置。
-2. 确认本机 CODE V 2026 已安装、许可证可用，并可创建 `CodeV.Application` COM 对象。仓库不包含 CODE V 程序、商业玻璃库或专利库。
-3. 双击 `Start.cmd`，导入根目录的指标示例或 `examples` 中的请求。若 CODE V 安装位置不同，在界面或 v2 JSON 的 `search.codev_home` 中设置本机路径。
+2. 要先跑独立三片镜头示例，从项目根目录按第 2 节的 `-Mode Standalone` 命令启动。
+3. 使用原生搜索时，确认本机可创建已获许可的 `CodeV.Application` COM 对象。双击 `Start.cmd` 后导入根目录或 `examples` 中的请求。若 CODE V 安装位置不同，在界面或 v2 JSON 的 `search.codev_home` 中设置本机路径。程序、商业玻璃库或专利库由本机 CODE V 安装提供。
 4. 最近一次 GUI 请求写入根目录 `spec.json`；搜索结果写入 `runs`。这两者及 `.runtime` 中的缓存、验证记录和备份均不纳入版本管理。
 
 | 示例 | 用途 |
 | --- | --- |
+| `examples/standalone_triplet.json` | 独立模式默认请求，50 mm、F/10、半视场 5° 的可见光三片球面镜头 |
 | `YutongCup2026_Problem2.json` | 2026 宇瞳杯赛题二原始指标与 8 mm 试算目标；赛题要求为尽量增大焦距 |
 | `examples/YutongCup2026_Problem2_14mm.json` | 当前 14 mm、F/1.8、φ7.8 mm 像面请求；EPD 7.7778 mm，半视场 15.5663°，最大片数 12，最小片数留空 |
 | `MWIR7_requirements.json` | 完整 MWIR7 指标示例；其中 `C:\CVUSER\...` 是原开发环境的来源记录，相关私有设计文件不随仓库分发 |
@@ -32,6 +33,27 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\aperture_l
 ```
 
 该回归包含 35 个用例，不启动 CODE V；输出为 `tests/aperture_linkage_results.json`。它验证参数联动、最小片数与结构门禁，不替代真实光学验收。
+
+命令行预检和运行目录保护也可以在没有 CODE V 的机器上验证。以下两项测试使用临时目录。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\inspect_tests.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\run_directory_tests.ps1
+```
+
+搜索调度与结果选型另有三组离线回归。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\multistart_tests.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\refinement_portfolio_tests.ps1
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\verified_tradeoff_tests.ps1
+```
+
+独立光学后端可单独运行回归测试。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\standalone_tests.ps1
+```
 
 下文保留原项目的完整使用说明与历史验证记录。出现的 `C:\Document\Indescribable\AutoLens`、`runs/...`、`.runtime/...` 等路径是开发时的示例或本地证据位置；在其他设备运行时换成本机路径，历史验证文件无需复制。
 
@@ -51,14 +73,44 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\aperture_l
 ### 导入后的保存与联动
 
 - 支持三种输入：旧版平坦 `schema_version: 1`、`document_type: "optical_design_requirements"` 的完整指标、以及 `schema_version: 2` 的运行请求。
-- GUI 发起的完整请求保存到 `runs\时间戳\effective_request.json`；项目根目录 `spec.json` 保存最近一次 GUI 请求，供下次恢复。引擎另写 `normalized_request.json`，记录实际规范参数、完整指标、来源和假设。
+- GUI 为每次启动创建带时间戳和随机后缀的独立目录，并在其中保存 `effective_request.json`。根目录 `spec.json` 保存最近一次完整写入的 GUI 请求，供下次恢复。引擎另写 `normalized_request.json`，记录实际规范参数、完整指标、来源和假设。
 - 导入源文件保留；如果导入的就是根目录 `spec.json`，点击开始时会按“最近请求”的用途更新它。长期维护的原始指标应单独命名，例如 `MWIR7_requirements.json`。
 - 表单中的焦距和 F 数是本轮目标。修改任一项后，名义入瞳直径始终按 `EPD=|EFL|/F` 推导，并在窗口中显示。例如 8 mm、F/1.8 改为 14 mm、F/1.8 时，EPD 从 4.4444 mm 更新为 7.7778 mm。派生覆盖写入请求记录，不再沿用旧 EPD 改写用户的 F 数。JSON 同时给出三者且相互矛盾时会明确报错；可省略 EPD 让程序推导。
 - 导入文件指定了与原设计场一致的 `detector.design_image_circle_diameter_mm` 时，默认保持像面尺寸和各场点理想像高；修改焦距后逐点按 `atan(h/|EFL|)` 更新角度，窗口中的半视场同步显示。φ7.8 mm 像面在 14 mm 焦距下的半角为 15.5663178°。主动修改半视场会切换到手动角度输入，重新导入可恢复像面联动。未指定上述像面绑定的通用任务保持角度输入；不会用探测器中央有效区覆盖完整设计场。已有探测器宽、高、对角线派生视场随焦距同步换算。
 - 修改手动半视场时，原场角按新旧半角比例缩放并保留对应权重。最小片数在完整 JSON 中使用 `requirements.system.min_lens_elements`，旧版平坦 JSON 使用 `min_elements`，不填写或 `null` 均表示不设下限；最大值分别使用 `max_lens_elements` / `max_elements`。
 - 选择演示预设会切换为新的基础任务，不继承此前导入的隐藏要求。中波红外预设为 4300/3500/2700 nm；它不是完整 MWIR7 项目。
 
-## 2. 命令行 Search 与 Inspect
+## 2. 命令行 Standalone、Search 与 Inspect
+
+### Standalone 独立追迹与优化
+
+从项目根目录执行以下命令即可运行内置 BK7/F2/BK7 三片镜头。默认读取 `examples/standalone_triplet.json`，结果写入新建的 `runs/standalone_时间戳/`。
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\AutoLens.ps1 -Mode Standalone
+```
+
+用 `-Config` 指定其他设计请求，用 `-OutDir` 指定新的或已有的空目录。波长须在 380–780 nm 内，系统为物方无穷远、正焦距、平面实像的同轴球面折射系统。支持空气、BK7 和 F2。在 v2 请求的 `search.seed_files` 中可以列出一份或多份静态 `.seq` 球面起点，路径相对该请求文件解析。未指定起点时，程序按目标焦距缩放内置三片镜头。标记为 `STO` 的表面须有 `CIR` 圆形通光半径，其他表面省略 `CIR` 时按未指定机械限光边界处理。
+
+程序按波长计算折射率，用等面积入瞳采样光线逐面折射，在各场共用的像面上计算多色 RMS 斑点半径。优化逐个调整有光焦度表面的曲率，用末个有光焦度的表面补偿参考波长焦距，再调整共同像面。最终用更密的采样重测起点和试算结果，每一场、每一波长的通过数均须至少达到基线。优先满足已给定的轴向总长和像面间距边界，在满足这些边界的处方之间，按全场加权 RMS 光斑半径与焦距绝对误差之和择优。没有满足边界的可用处方时，命令返回具体原因。
+
+成功运行会写出以下两个文件。
+
+- `standalone.seq` 保存选中的球面半径、厚度、材料、光阑和共同像面位置。
+- `results.json` 记录各起点、选中处方的 `baseline` 和 `optimized`、各场 RMS 半径及每个波长的发射数与通过数。状态 `preliminary` 表示名义几何光学初算。实体光阑边缘、波前、衍射 MTF、温度变化及公差仍待验证。
+
+2026 年 12 月 2 日的默认示例使用 656.3、546.1、486.1 nm 三个波长，谱权重为 1、2、1，视场为 0°、3.5°、5°。下表使用同一组加密采样，便于直接比较起点与优化结果。[本机运行记录](runs/standalone_20261202_190736_029/results.json)
+
+| 实测量 | 起点 | 优化后 |
+| --- | ---: | ---: |
+| 参考波长近轴 EFL / mm | 50.000 | 50.000 |
+| 全场加权 RMS 斑点半径 / µm | 17.611 | 10.834 |
+| 最差场 RMS 斑点半径 / µm | 25.273 | 13.411 |
+| 首面顶点至共同像面的轴向距离 / mm | 59.947 | 61.496 |
+
+该示例在每场每波长采样 8 环 × 48 方位，优化前后各组均通过 384/384 条。5° 边场的斑点缩小，轴上 RMS 半径由 7.429 µm 增至 10.426 µm。通过比例仅描述本轮有限采样。
+
+### 原生 Search 与静态 Inspect
 
 打开窗口并直接导入完整指标：
 
@@ -66,21 +118,25 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\aperture_l
 powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File "C:\Document\Indescribable\AutoLens\AutoLens.ps1" -Mode Gui -Config "C:\Document\Indescribable\AutoLens\MWIR7_requirements.json"
 ```
 
-运行真实搜索，输出到新的目录：
+运行已授权 CODE V 安装上的原生搜索，输出到新的目录：
 
 ```powershell
 powershell.exe -NoProfile -STA -ExecutionPolicy RemoteSigned -File "C:\Document\Indescribable\AutoLens\AutoLens.ps1" -Mode Search -Config "C:\Document\Indescribable\AutoLens\MWIR7_requirements.json" -OutDir "C:\Document\Indescribable\AutoLens\runs\mwir7_trial_001"
 ```
 
-`-OutDir` 可省略，默认创建带时间戳的 `runs` 子目录。不要重复使用已有 `results.json` 的目录。`Search` 和 `Inspect` 未传 `-Config` 时，当前入口默认读取根目录的 **MWIR7_requirements.json**；GUI 未传 `-Config` 时优先恢复根目录的 `spec.json`。命令行建议总是明确写出 `-Config`。
+`-OutDir` 可省略，默认创建带时间戳的 `runs` 子目录。指定输出位置时，请为每轮搜索使用新目录。搜索会独占目录直到结束。如果目录正在使用，或已含状态、结果、候选等运行产物，命令会报错并保留原记录。
+
+`Search` 和 `Inspect` 未传 `-Config` 时，默认读取根目录的 **MWIR7_requirements.json**。GUI 默认恢复根目录的 `spec.json`。
 
 只检查请求与已有静态结构库：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File "C:\Document\Indescribable\AutoLens\AutoLens.ps1" -Mode Inspect -Config "C:\Document\Indescribable\AutoLens\MWIR7_requirements.json"
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\AutoLens.ps1 -Mode Inspect -Config .\examples\YutongCup2026_Problem2_14mm.json
 ```
 
-`Inspect` 输出规格、假设、未识别指标、库统计及最多 12 条预览候选。它不启动 CODE V、不生成新结构、不做实际光学计算；静态目录为空不等于 `Search` 没有生成或原生 LEN 起点。入口仍检查安装目录中的 `codevm.exe` 是否存在。
+`Inspect` 将规格、假设、未识别指标、静态库统计及最多 12 条候选输出为 JSON。`codev_home` 显示请求解析后的安装目录，`codev_executable_found` 表示该处是否找到 `codevm.exe`。即使值为 `false`，仍可在 `search.seed_dirs` 指定本地目录，预览其中的静态 SEQ。
+
+`catalog_exclusion_counts` 按原因统计排除项。例如 `DATABASE_NOT_FOUND` 表示缺少专利库，`DIRECTORY_NOT_FOUND` 表示扫描目录缺失。空的候选列表只描述本次静态扫描。原生 LEN、生成候选、许可证和实际光学表现由 `Search` 在运行时检查。
 
 命令行运行期间，可在另一 PowerShell 窗口请求停止：
 
@@ -241,7 +297,7 @@ New-Item -ItemType File -Path "C:\Document\Indescribable\AutoLens\runs\mwir7_tri
 | 参数 | 默认值；允许范围 | 用途 |
 |---|---|---|
 | `max_candidates` | `8`；整数 1–200 | 最多排入真实计算队列的候选数，包括库、原生处方、生成结构和材料重启。预算可能使实际处理数更少。 |
-| `keep_top` | `3`；整数 1–30 | 为排名靠前、已经导出的候选安排最终复核；超过候选预算时截到该预算。其他已记录候选仍保留用于诊断。 |
+| `keep_top` | `3`；整数 1–30 | 限定共享精修轮次的候选数，也限定优先进行最终复核的已导出候选数。超过候选预算时取候选预算。 |
 | `time_budget_s` | `600`；30–86400 秒 | 整轮预算，包括来源准备、生成、原生计算与复核。协作式检查；当前调用、生成求解和清理可能跨过期限。 |
 | `codev_home` | `C:\CODEV2026` | CODE V 安装目录，用于可执行文件、示例/专利和材料目录定位。 |
 | `seed_dirs` | `[]` | 追加结构目录。静态 SEQ 检查所列目录；原生 LEN 查找所列目录和一层子目录，有限数量读取，不递归整盘。 |
@@ -249,7 +305,7 @@ New-Item -ItemType File -Path "C:\Document\Indescribable\AutoLens\runs\mwir7_tri
 | `catalog_pool_size` | `120`；整数 1–1000 | 元数据预排后精读静态目录的候选池请求规模；当前目录读取器内部最多精读 600 条。不等于实际优化数量。 |
 | `random_seed` | `20261112`；整数 0–2147483646 | 原创生成器随机种子，控制功率、弯曲、材料和轴向布局初始化。 |
 | `optimization_cycles` | `2`；整数 0–100 | 每个原生 AUT 阶段请求的轮次。`0` 跳过局部优化，仍可做适配、测量和复核。 |
-| `refinement_rounds` | `2`；整数 0–20 | 候选尚未通过且整轮预算有余时，对当前最佳起点追加的短轮精修上限；每轮独立复测、必要时回滚，并预留最终复核时间。`0` 关闭追加精修。 |
+| `refinement_rounds` | `2`；整数 0–20 | 整轮搜索可用的追加精修总轮数。按当前排名选取最多 `keep_top` 个需要修复且有快照的候选，依次各试一轮，再循环分配。达到筛查目标、连续两轮无进展或无法恢复的候选退出，其余候选可继续使用剩余轮次。`0` 关闭精修。 |
 | `optimization_nrd` | `24`；整数 8–480 | 粗筛、直接光斑/波前评价及原生 MTF 阶段的光瞳采样参数；原生 WFR 目标另用 `DEL`，不由此项代替。低值加快探索，不代替最终复核。 |
 | `verification_nrd` | `60`；整数 16–960 | 保留候选复载像质的采样密度；有明确门限的 MTF、波前和 RMS 点列再加密至两倍、最多 960，分别检查变化与门限。 |
 | `ray_rings` | `3`；整数 1–16 | 几何有效光线比例检查的等面积光瞳环数；原创生成的最终双网格还按此值加密，见下文。 |
@@ -257,7 +313,7 @@ New-Item -ItemType File -Path "C:\Document\Indescribable\AutoLens\runs\mwir7_tri
 | `generated_candidates` | `4`；整数 0–100 | 请求生成的原创起点数，`0` 仅用已有来源。不是保证数量；受生成配额、结构筛查及最终队列上限限制。 |
 | `max_stage_seconds` | `60`；5–3600 秒 | 单个异步原生优化阶段上限，也受整轮剩余预算限制。超时尝试停止该阶段并恢复快照。 |
 | `discover_project_seeds` | `true` | 从指标 `sources` 中确实存在的源文件所在目录查找 LEN，不扫描网络链接或任意父目录。 |
-| `material_variants` | `2`；整数 0–30 | 为首个原生种子安排按几何缺口优先的离散材料重启，无机械门限时保留合法谱材多样性；固定材料序列不替换，随后真实优化和验证。`0` 禁用。 |
+| `material_variants` | `2`；整数 0–30 | 在总候选预算内，将材料重启轮流分给已入队的不同原生 LEN。每个母体使用自己的替换优先序。固定材料序列或设置为 `0` 时关闭。 |
 | `curriculum_apertures` | `[0.5,0.75,1.0]`；每项 0.1–1 | 生成候选的渐进孔径阶段，同步渐进视场。缺少 `1` 时补全孔径。阶段保留决策和最终验收都恢复完整规格。 |
 
 这些默认值是小规模搜索设置，不是达到设计指标所需资源的估计。先看约束缺口，再决定增加候选、轮次、阶段时间或采样；只增加同一失败结构的轮次未必有帮助。
@@ -272,7 +328,9 @@ New-Item -ItemType File -Path "C:\Document\Indescribable\AutoLens\runs\mwir7_tri
 
 ### 来源与原创生成
 
-程序读取显式种子和允许发现的项目 LEN，再结合 CODE V 专利/示例静态处方。静态 SEQ 经过命令和处方检查，只执行规范化后的静态文本；任意宏不是可执行种子。显式原生来源按 SHA256 去重，并记录排除原因。
+程序读取显式种子和允许发现的项目 LEN，再结合 CODE V 专利和示例处方。LEN 按文件内容的 SHA-256 去重。SEQ 经静态解析后，按实际送入 CODE V 的完整规范化文本去重。显式文件与库目录指向同一处方时保留显式来源，释放的名额可以给下一个起点。专利按各自处方比对。原创生成另保留构型及其约束，相同文本若有不同生成策略，仍可单独计算。此规则只识别明确重复，轻微弯曲差异或不同的处方文本可以分别入队。
+
+在 `source_summary.json` 中，`duplicate_sources_skipped` 记录跳过的重复来源数，`queue_selection` 按执行顺序列出起点、来源、母体及材料重启编号。实际精修轮次与各候选的停止原因见 `results.json` 的 `source_summary.refinement`。
 
 原创生成器由本项目 PowerShell 与内嵌 C# 实现：按构型的光焦度符号、弯曲、分组及光阑位置初始化球面起点，用厚透镜近轴 ABCD 模型和有界阻尼最小二乘构造近轴解。自动策略参考焦距符号、相对总长、后焦、F 数和视场；普通、双高斯、远摄、反远摄和中继具有不同模板。固定材料序列决定实际片数并须与模板兼容。负 EFL 中继使用两个至少各 2 片的镜组，支持 MWIR7 的 4+3 分组及一个实中间像。生成或模板不支持的原因明确记录。
 
@@ -398,6 +456,32 @@ New-Item -ItemType File -Path "C:\Document\Indescribable\AutoLens\runs\mwir7_tri
 参考项目 [DeepLens](https://github.com/vccimaging/DeepLens) 已将自动设计工作指向 [AI4Optics/AutoLens](https://github.com/AI4Optics/AutoLens)。后者基于 DeepLens 的可微光学框架，使用 PyTorch、梯度反传与渐进训练进行自动设计；可阅读其 [官方项目说明](https://github.com/AI4Optics/AutoLens) 和 [研究论文](https://www.nature.com/articles/s41467-024-50835-7)。
 
 本目录程序独立使用 PowerShell、原创 C# 与 CODE V：PowerShell 组织请求与多起点搜索，C# 生成近轴球面起点，CODE V 执行真实材料追迹和原生优化。它参考随机多起点、由易到难和物理验收的方法思路，**没有安装、调用或复现 PyTorch 版 DeepLens/AutoLens，也不声称已训练镜头生成模型**。同名不表示属于上游项目或与其性能等价。
+
+### 与商用软件的搜索功能对照
+
+| 设计任务 | 商用软件公开的功能 | AutoLens 的实现 |
+|---|---|---|
+| 找到多个值得比较的解 | OpticStudio Global Search 从起点探索不同形态并保留较好的系统。CODE V Global Synthesis 使用定向搜索寻找评价函数的不同低谷。 | 从显式种子、静态库及生成器排队，合并重复输入，并把离散材料重启分给多个母体。不同输入也可能收敛到同一结构。 |
+| 改进已有候选 | OpticStudio Hammer 可从已有的较好解继续搜索。 | 在固定总轮数内分配原生 CODE V AUT 精修，对完整规格复测后决定接受或恢复。报告列出各起点的实际轮数。 |
+| 在验收通过的镜头之间取舍 | 不同软件的内部评价函数和接受逻辑需要单独校准。 | `results.json` 的 `verified_tradeoff` 保存同一请求下可比、已通过独立验收的结果。在总长和最差场波前 RMS 两项上，剔除被另一候选全面追平且至少一项严格超越的解，保留并列者。 |
+
+厂商对搜索机制的说明见 [Ansys Global Optimizer](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Global_Optimizer.html)、[Ansys Global Optimization Capabilities](https://ansyshelp.ansys.com/public/views/secured/zemax/v26103/en/opticstudio_user_guide/OpticStudio_Help/topics/Global_Optimization_Capabilites_of_OpticStudio.html) 和 [Keysight CODE V 产品说明，第 5 页](https://www.keysight.com/content/dam/keysight/en/doc/ungate/brochures/CODE-V-Optical-Design-Software.pdf#page=5)。
+
+### 2026-12-02 三片镜头实测
+
+任务采用 50 mm、F/10、半视场 5° 的三片球面可见光镜头，固定 BK7/F2/BK7，在 0°、3.5°、5° 三个视场复核。旧版和新版 AutoLens 用同一份请求、同一台机器和 CODE V 2026。输入依次为处方 A、仅多一个换行的 A、处方 B，共有两个候选名额、两轮追加精修和 600 秒总预算。表中 RMS 是在共同像面、NRD 60 采样下测得的最差场多色波前 RMS，越低越好。
+
+| 搜索方式 | 实际计算的起点 | 最差场 RMS（waves） | 独立验收结果 | 墙钟用时 |
+|---|---|---:|---|---:|
+| AutoLens 改动前 | A、A | 0.50816 | 两个记录对应同一份合格处方 | 95.59 秒 |
+| AutoLens 改动后 | A、B | 0.50816（A） | A 通过；B 用完两轮精修后仍有结构违规 | 130.08 秒 |
+| CODE V 原生 Global Synthesis | A | 0.26842（新解 #1） | 新解的焦距、F 数及光阑边缘通光未通过 | 搜索 61.03 秒，另加复核 22.97 秒 |
+
+新版将第二个名额留给了不同的处方，两版最终合格镜头相同。A 的总长为 59.9465 mm，加密至 NRD 120 时最差场 RMS 为 0.50769 waves。新版花在 B 上的两轮精修增加了耗时，本例未获得更低 RMS 的合格解。
+
+原生 Global Synthesis 从与 A 相同的优化前 LEN 出发，保留该阶段的材料、变量、评价函数和约束，将 `GS NO` 改为 `GS YES` 并设 `TIM 1`。到达 1 CPU 分钟限额时，它保存了一个新解。直接复核该 LEN，得到焦距 49.59349 mm、F 数 9.91870，两者均超出本请求的允差。最差场 RMS 在 NRD 120 下为 0.26829 waves，但 8×48 结构复核发现 3.5° 场在三个波长上各损失 2 条实体光阑边缘光线。两种搜索的预算和起点数不同，墙钟数据只描述这次运行。OpticStudio 的对照依据为上列厂商文档。
+
+本地证据见 [同一份输入请求](runs/multistart_20261202_mx5wzk0n/request.json)、[改动前报告](runs/multistart_20261202_mx5wzk0n/before/report.html)、[改动后报告](runs/multistart_20261202_mx5wzk0n/after/report.html)、[Global Synthesis 运行参数](runs/multistart_20261202_mx5wzk0n/native_gs/gs_run.json) 和 [新解逐项复核](runs/multistart_20261202_mx5wzk0n/native_gs/comparison.json)。
 
 ## 10. 历史记录：0.2 验证
 

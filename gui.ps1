@@ -25,6 +25,47 @@ function Assert-AL4GuiOpticalSettings {
     if([Math]::Abs($actualHalf-$half) -gt 1e-7) { throw '光学联动校验失败：生成请求的半视场与当前显示值不一致。' }
 }
 
+function New-ALGuiRunDirectory {
+    param([string]$Root, [string]$Json)
+    $runsRoot = Join-Path $Root 'runs'
+    [void][IO.Directory]::CreateDirectory($runsRoot)
+    $id = [guid]::NewGuid().ToString('N')
+    $name = '{0}_gui_{1}' -f (Get-Date -Format 'yyyyMMdd_HHmmss_fff'), $id.Substring(0,12)
+    $runDir = Join-Path $runsRoot $name
+    $snapshotPath = Join-Path $runDir 'effective_request.json'
+    $configPath = Join-Path $Root 'spec.json'
+    $tempPath = Join-Path $Root ('.spec.' + $id + '.tmp')
+    try {
+        [IO.File]::WriteAllText($tempPath, $Json, (New-Object Text.UTF8Encoding($false)))
+        # Refuse existing directories. Copy also refuses an existing snapshot
+        # if two creators reach the same directory between their existence checks.
+        $null = New-Item -Path $runDir -ItemType Directory -ErrorAction Stop
+        [IO.File]::Copy($tempPath, $snapshotPath, $false)
+        try {
+            # On Windows this .NET Framework overload uses MoveFileEx. Retry
+            # brief sharing/access conflicts between concurrent renames.
+            Add-Type -AssemblyName Microsoft.VisualBasic
+            for ($attempt = 0; ; $attempt++) {
+                try {
+                    [Microsoft.VisualBasic.FileIO.FileSystem]::MoveFile($tempPath, $configPath, $true)
+                    break
+                } catch [IO.IOException], [UnauthorizedAccessException] {
+                    if ($attempt -ge 5) { throw }
+                    Start-Sleep -Milliseconds 40
+                }
+            }
+        } catch {
+            # No worker was started. Remove only this call's snapshot and empty directory.
+            [IO.File]::Delete($snapshotPath)
+            [IO.Directory]::Delete($runDir)
+            throw
+        }
+        return $runDir
+    } finally {
+        [IO.File]::Delete($tempPath)
+    }
+}
+
 function Show-AutoLensGui {
     param(
         [Parameter(Mandatory=$true)][string]$Root,
@@ -550,12 +591,9 @@ function Show-AutoLensGui {
             foreach ($p in @($Root, $entry, $configPath)) {
                 if ($p -match '["\r\n]') { throw '项目路径含不支持的引号或换行。' }
             }
-            $runDir = Join-Path (Join-Path $Root 'runs') (Get-Date -Format 'yyyyMMdd_HHmmss_fff')
-            [void][System.IO.Directory]::CreateDirectory($runDir)
             $json = $runDocument | ConvertTo-Json -Depth 64
+            $runDir = New-ALGuiRunDirectory -Root $Root -Json $json
             $snapshotPath = Join-Path $runDir 'effective_request.json'
-            [System.IO.File]::WriteAllText($snapshotPath, $json, $utf8)
-            [System.IO.File]::WriteAllText($configPath, $json, $utf8)
             $argsText = '-NoProfile -STA -ExecutionPolicy RemoteSigned -File "{0}" -Mode Search -Config "{1}" -OutDir "{2}"' -f $entry, $snapshotPath, $runDir
             $proc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $argsText -WorkingDirectory $Root -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $runDir 'worker.stdout.log') -RedirectStandardError (Join-Path $runDir 'worker.stderr.log')
             $state.Values = $cfg; $state.Process = $proc; $state.RunDir = $runDir

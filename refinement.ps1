@@ -1,16 +1,83 @@
 ﻿# AutoLens 0.3: bounded refinement using the caller-owned CODE V session.
 # No source files are modified and no new COM session is opened.
+function Test-AL2RefinementTargetsMet($Candidate, $Spec) {
+    # A pass at screening density frees a refinement turn. Only Test-AL2Export
+    # can independently verify the saved design and grant a final pass.
+    return (Get-AL2ScreeningRank $Candidate.measurement $Spec) -le 1
+}
+
+function Invoke-AL2RefinementPortfolio {
+    param($Candidates, $Spec, $SourceSummary)
+    $budget = [int]$Spec.search_options.refinement_rounds
+    $summary = [pscustomobject]@{round_budget=$budget; rounds_attempted=0; stop_reason='disabled'; candidates=@()}
+    $SourceSummary | Add-Member -NotePropertyName refinement -NotePropertyValue $summary -Force
+    if ($budget -le 0 -or $Spec.search_options.optimization_cycles -le 0) { return }
+
+    $eligible = @($Candidates | Where-Object {
+        $_.status -ne 'compute_failed' -and $_.measurement -and @($_.measurement.Prescription.lenses).Count -gt 0 -and
+        [IO.File]::Exists((Join-Path $_.directory 'search_state.len')) -and -not (Test-AL2RefinementTargetsMet $_ $Spec)
+    })
+    $ordered = @(Get-AL2OrderedCandidates -Candidates $eligible -Spec $Spec | Select-Object -First ([int]$Spec.search_options.keep_top))
+    $active = New-Object 'Collections.Generic.Queue[object]'
+    foreach ($candidate in $ordered) {
+        $allocation = [pscustomobject]@{id=$candidate.id; rounds_attempted=0; stop_reason=$null}
+        $summary.candidates += $allocation
+        $active.Enqueue([pscustomobject]@{candidate=$candidate; allocation=$allocation})
+    }
+    $summary.stop_reason = 'no_eligible_candidates'
+    try {
+        while ($active.Count -gt 0 -and $summary.rounds_attempted -lt $budget) {
+            Assert-AL2Active
+            if ($Spec.search_options.time_budget_s - $script:AL2Clock.Elapsed.TotalSeconds -lt $Spec.search_options.max_stage_seconds + 60) {
+                $summary.stop_reason = 'verification_time_reserved'
+                break
+            }
+            $slot = $active.Dequeue()
+            $candidate = $slot.candidate
+            $allocation = $slot.allocation
+            $before = @($candidate.stages).Count
+            try {
+                [void](Invoke-AL2Refinement -Candidate $candidate -Spec $Spec -Directory $candidate.directory -SingleRound -PortfolioRound ($summary.rounds_attempted + 1))
+            } catch {
+                if ($_.Exception.Message -in @('AUTOLENS_CANCELLED','AUTOLENS_BUDGET')) {
+                    $allocation.stop_reason = $_.Exception.Message
+                    throw
+                }
+                $allocation.stop_reason = 'refinement_error'
+                $candidate.warnings += ,('Refinement could not continue: ' + $_.Exception.Message)
+                Write-AL2Log $candidate.warnings[-1]
+            } finally {
+                $used = @($candidate.stages).Count - $before
+                $summary.rounds_attempted += $used
+                $allocation.rounds_attempted += $used
+            }
+            if (-not $allocation.stop_reason) {
+                if ($used -eq 0) { $allocation.stop_reason = 'no_stage_started' }
+                elseif ($candidate.stages[-1].refinement_stop_reason) { $allocation.stop_reason = $candidate.stages[-1].refinement_stop_reason }
+                elseif (Test-AL2RefinementTargetsMet $candidate $Spec) { $allocation.stop_reason = 'screening_targets_met' }
+                else { $active.Enqueue($slot) }
+            }
+            $summary.stop_reason = 'all_candidates_stopped'
+        }
+        if ($summary.rounds_attempted -ge $budget) { $summary.stop_reason = 'round_budget' }
+    } catch {
+        $summary.stop_reason = $_.Exception.Message
+        throw
+    } finally {
+        foreach ($remaining in $active) { $remaining.allocation.stop_reason = $summary.stop_reason }
+    }
+}
+
 function Invoke-AL2Refinement {
     [CmdletBinding()]
     param([Parameter(Mandatory=$true)]$Candidate,[Parameter(Mandatory=$true)]$Spec,
-          [Parameter(Mandatory=$true)][string]$Directory)
+          [Parameter(Mandatory=$true)][string]$Directory, [switch]$SingleRound, [int]$PortfolioRound=0)
     $Spec=Get-AL4CandidateSpec -Spec $Spec -Generation (Get-AL2Setting $Candidate 'generation')
     $rounds=[int](Get-AL2Setting $Spec.search_options 'refinement_rounds' 2)
     if($rounds -le 0 -or [int]$Spec.search_options.optimization_cycles -le 0){return $Candidate}
     $directoryPath=[IO.Path]::GetFullPath($Directory).TrimEnd([IO.Path]::DirectorySeparatorChar,[IO.Path]::AltDirectorySeparatorChar);$best=Join-Path $directoryPath 'search_state.len'
     if(-not [IO.File]::Exists($best) -or $null -eq $Candidate.measurement -or @($Candidate.measurement.Prescription.lenses).Count -lt 1){return $Candidate}
-    $violations=@($Candidate.measurement.Constraints|Where-Object{$_.status -eq 'fail' -or ($null -ne $_.violation -and [double]$_.violation -gt 0)})
-    if($Candidate.status -in @('feasible','conditional') -and $violations.Count -eq 0){return $Candidate}
+    if(Test-AL2RefinementTargetsMet $Candidate $Spec){return $Candidate}
     if($null -eq $Candidate.screening_score -or $null -eq $Candidate.screening_rank){throw 'REFINEMENT_REQUIRES_COMPARABLE_SCREENING_SCORE'}
     if($null -eq $Candidate.PSObject.Properties['search_state']){
         # Compatibility with an in-memory candidate made by an earlier kernel:
@@ -23,8 +90,12 @@ function Invoke-AL2Refinement {
         $Candidate|Add-Member -NotePropertyName search_state -NotePropertyValue ([pscustomobject]@{best_screening_measurement='refinement_start_screen.json';anchor_measurement='refinement_start_screen.json';working_measurement='refinement_start_screen.json';working_lens='search_state.len';attempts=0;max_attempts=4})
     }
     $hasMtf=$null -ne (Get-AL2Setting $Spec.image_quality 'system_mtf_at_nyquist_min')
-    $stageLimit=[double]$Spec.search_options.max_stage_seconds;$noImprovement=0
-    for($round=1;$round -le $rounds;$round++){
+    $previous=@($Candidate.stages | Where-Object { $_.refinement })
+    $firstRound=$previous.Count+1
+    $lastRound=if($SingleRound){[Math]::Min($firstRound,$rounds)}else{$rounds}
+    $stageLimit=[double]$Spec.search_options.max_stage_seconds
+    $noImprovement=if($previous.Count -gt 0){[int]$previous[-1].consecutive_no_improvement}else{0}
+    for($round=$firstRound;$round -le $lastRound;$round++){
         Assert-AL2Active
         if([double]$Spec.search_options.time_budget_s-$script:AL2Clock.Elapsed.TotalSeconds -lt $stageLimit+60){break}
         $workingMeasurement=[IO.File]::ReadAllText((Join-Path $directoryPath $Candidate.search_state.working_measurement))|ConvertFrom-Json
@@ -44,11 +115,12 @@ function Invoke-AL2Refinement {
         $stageIndex=@($Candidate.stages).Count+1;$stem='refinement_'+$stageIndex
         $stage=[pscustomobject][ordered]@{phase=$mode;index=$stageIndex;refinement=$true;aperture_fraction=1.0;field_fraction=1.0;wavelength_index=$mtfWave;cycles_requested=[int]$Spec.search_options.optimization_cycles;seconds=0;completed=$false;native_error_valid=$null;native_merit=$null;score_at_full_spec=$null;accepted_as_best=$false;error=$null;sequence=$stem+'_optimize.seq';log=$stem+'_native.log'}
         $stage|Add-Member -NotePropertyName working_decision -NotePropertyValue $null
+        $stage|Add-Member -NotePropertyMembers @{refinement_round=$round; portfolio_round=$(if($PortfolioRound){$PortfolioRound}else{$round}); consecutive_no_improvement=0; refinement_stop_reason=$null}
         $pending=New-Object 'System.Collections.Generic.List[object]';$committed=New-Object 'System.Collections.Generic.List[object]'
         $stopRefinement=$false;$preserveRecovery=$false;$roundClock=[Diagnostics.Stopwatch]::StartNew()
         try{
             $modeLabel=switch($mode){'direct_mtf'{'衍射 MTF'} 'native_wavefront'{'波前与硬约束'} default{'几何与像差'}}
-            Set-AL2Status 'refinement' ("精修 {0}/{1}：{2}（{3}）" -f $round,$rounds,$Candidate.title,$modeLabel)
+            Set-AL2Status 'refinement' ("精修 {0}/{1}：{2}（该候选第 {3} 轮，{4}）" -f $stage.portfolio_round,$rounds,$Candidate.title,$round,$modeLabel)
             [void](Invoke-AL2Command -Text ('RES '+(ConvertTo-AL2CodeVPath $workingLens)))
             Set-AL2OpticalSettings -Spec $Spec
             if($mtfWave -gt 0){
@@ -58,7 +130,7 @@ function Invoke-AL2Refinement {
             $seq=Join-Path $directoryPath $stage.sequence
             [void](New-AL2OptimizationSequence -Spec $Spec -Prescription $workingMeasurement.Prescription -Mode $mode -Path $seq -FieldFraction 1 -WavelengthIndex $mtfWave)
             Assert-AL2Active
-            if([double]$Spec.search_options.time_budget_s-$script:AL2Clock.Elapsed.TotalSeconds -lt $stageLimit+60){$stage.error='Refinement skipped to reserve final verification time.';break}
+            if([double]$Spec.search_options.time_budget_s-$script:AL2Clock.Elapsed.TotalSeconds -lt $stageLimit+60){$stage.error='Refinement skipped to reserve final verification time.';$stage.refinement_stop_reason='verification_time_reserved';break}
             $call=Invoke-AL2AsyncCommand -Text ('IN '+(ConvertTo-AL2CodeVPath $seq)) -TimeoutSeconds $stageLimit
             $stage.seconds=$call.seconds
             [IO.File]::WriteAllText((Join-Path $directoryPath $stage.log),[string]$call.output,$script:ALUtf8)
@@ -112,17 +184,19 @@ function Invoke-AL2Refinement {
             }
         }catch{
             $stage.error=$_.Exception.Message
-            if($stage.error -in @('AUTOLENS_CANCELLED','AUTOLENS_BUDGET')){throw}
+            if($stage.error -in @('AUTOLENS_CANCELLED','AUTOLENS_BUDGET')){$stage.refinement_stop_reason=$stage.error;throw}
             $Candidate.warnings+=,('Refinement '+$stageIndex+': '+$stage.error);Write-AL2Log ('Refinement failed: '+$stage.error);$noImprovement++
-            if($stage.error -eq 'REFINEMENT_ROLLBACK_FAILED'){$stopRefinement=$true}
-            else{try{[void](Invoke-AL2Command -Text ('RES '+(ConvertTo-AL2CodeVPath $best)));Set-AL2OpticalSettings -Spec $Spec}catch{if($_.Exception.Message -in @('AUTOLENS_CANCELLED','AUTOLENS_BUDGET')){throw};$Candidate.warnings+=,('Refinement restore failed: '+$_.Exception.Message);$stopRefinement=$true}}
+            if($stage.error -eq 'REFINEMENT_ROLLBACK_FAILED'){$stage.refinement_stop_reason='rollback_failed';$stopRefinement=$true}
+            else{try{[void](Invoke-AL2Command -Text ('RES '+(ConvertTo-AL2CodeVPath $best)));Set-AL2OpticalSettings -Spec $Spec}catch{if($_.Exception.Message -in @('AUTOLENS_CANCELLED','AUTOLENS_BUDGET')){throw};$Candidate.warnings+=,('Refinement restore failed: '+$_.Exception.Message);$stage.refinement_stop_reason='restore_failed';$stopRefinement=$true}}
         }finally{
+            $stage.consecutive_no_improvement=$noImprovement
+            if($noImprovement -ge 2 -and -not $stage.refinement_stop_reason){$stage.refinement_stop_reason='no_progress'}
             $roundClock.Stop()
             if($stage.seconds -eq 0){$stage.seconds=$roundClock.Elapsed.TotalSeconds}
             $Candidate.stages=@($Candidate.stages)+@($stage)
             if(-not $preserveRecovery){foreach($file in $pending){foreach($temp in @($file.path,$file.backup)){if([IO.File]::Exists($temp)){try{[IO.File]::Delete($temp)}catch{}}}}}
         }
-        if($stopRefinement -or $noImprovement -ge 2){break}
+        if($stopRefinement -or $noImprovement -ge 2 -or (Test-AL2RefinementTargetsMet $Candidate $Spec)){break}
     }
     return $Candidate
 }

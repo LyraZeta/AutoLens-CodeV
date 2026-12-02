@@ -198,3 +198,103 @@ function Get-AL2OrderedCandidates {
     # needed; Select-Object -First 1 must see one candidate, not an array object.
     return $ordered.ToArray()
 }
+
+function Test-AL2TradeoffNumber($Value) {
+    if ($Value -isnot [ValueType] -or $Value -is [bool]) { return $false }
+    try { $number = [double]$Value } catch { return $false }
+    return -not ([double]::IsNaN($number) -or [double]::IsInfinity($number))
+}
+
+function Test-AL2TradeoffSettings($Actual, $Expected, [double]$Tolerance=0) {
+    $a = @($Actual)
+    $b = @($Expected)
+    if ($null -eq $Actual -or $null -eq $Expected -or $a.Count -eq 0 -or $a.Count -ne $b.Count) { return $false }
+    for ($i=0; $i -lt $a.Count; $i++) {
+        if (-not (Test-AL2TradeoffNumber $a[$i]) -or -not (Test-AL2TradeoffNumber $b[$i]) -or
+            [Math]::Abs([double]$a[$i] - [double]$b[$i]) -gt $Tolerance) { return $false }
+    }
+    return $true
+}
+
+function Get-AL2VerifiedTradeoffPoint($Candidate, $Spec) {
+    $id = [string]$Candidate.id
+    $verification = $Candidate.verification
+    $metrics = $Candidate.measurement.Metrics
+    if ([string]::IsNullOrWhiteSpace($id) -or $verification.reloaded_len -isnot [bool] -or -not $verification.reloaded_len -or
+        $metrics.measurement_complete -isnot [bool] -or -not $metrics.measurement_complete) { return }
+    $selection = Get-AL2CandidateSelection -Candidate $Candidate -Spec $Spec
+    if (-not ($selection.recommendable -and $selection.optical_feasible -and $selection.verified)) { return }
+
+    $ttl = $metrics.geometry.ttl_mm
+    $nrd = $Spec.search_options.verification_nrd
+    $first = $metrics.first_order
+    $fields = @($Spec.fields_deg)
+    if (-not (Test-AL2TradeoffNumber $ttl) -or $ttl -le 0 -or
+        -not (Test-AL2TradeoffSettings $verification.nrd $nrd) -or $nrd -le 0 -or
+        -not (Test-AL2TradeoffSettings $metrics.sampling.wavefront_nrd $nrd) -or
+        -not (Test-AL2TradeoffSettings $first.entrance_pupil_mm $Spec.entrance_pupil_mm 1e-8) -or $first.entrance_pupil_mm -le 0 -or
+        -not (Test-AL2TradeoffSettings $first.aperture_check_mode 1) -or
+        -not (Test-AL2TradeoffSettings $first.vignetting (@(0.0) * (4 * $fields.Count)) 1e-10) -or
+        -not (Test-AL2TradeoffSettings $first.reference_index $Spec.reference_index) -or
+        -not (Test-AL2TradeoffSettings $first.wavelengths_nm $Spec.wavelengths_nm 1e-6) -or
+        -not (Test-AL2TradeoffSettings $first.spectral_weights $Spec.spectral_weights) -or
+        -not (Test-AL2TradeoffSettings $first.x_fields_deg (@(0.0) * $fields.Count) 1e-8) -or
+        -not (Test-AL2TradeoffSettings $first.fields_deg $Spec.fields_deg 1e-8)) { return }
+
+    $rows = @($metrics.wavefront)
+    if ($rows.Count -ne $fields.Count) { return }
+    $values = @{}
+    foreach ($row in $rows) {
+        $field = $row.field
+        if ($row.valid -isnot [bool] -or -not $row.valid -or $row.focus -cne 'common_nominal' -or
+            $row.spectrum -cne 'current_WTW_polychromatic' -or -not (Test-AL2TradeoffNumber $field) -or
+            $field -lt 1 -or $field -gt $fields.Count -or $field -ne [int]$field -or $values.ContainsKey([int]$field) -or
+            -not (Test-AL2TradeoffSettings $row.field_deg $fields[$field-1] 1e-8) -or
+            -not (Test-AL2TradeoffNumber $row.rms_waves) -or $row.rms_waves -lt 0) { return }
+        $values[[int]$field] = [double]$row.rms_waves
+    }
+
+    # The verifier emits denser wavefront checks when an RMS limit is part of
+    # the request. Confirm those checks belong to these field measurements.
+    if ($null -ne $Spec.max_rms_wavefront_waves) {
+        $checks = @($verification.wavefront_checks)
+        if ($verification.wavefront_sampling_converged -isnot [bool] -or -not $verification.wavefront_sampling_converged -or
+            $checks.Count -ne $fields.Count) { return }
+        $seen = @{}
+        $denseNrd = [Math]::Min(960, 2 * $nrd)
+        foreach ($check in $checks) {
+            $field = $check.field
+            if (-not (Test-AL2TradeoffNumber $field) -or $field -lt 1 -or $field -gt $fields.Count -or
+                $field -ne [int]$field -or $seen.ContainsKey([int]$field) -or
+                -not (Test-AL2TradeoffSettings $check.base_nrd $nrd) -or
+                -not (Test-AL2TradeoffSettings $check.base_rms_waves $values[[int]$field]) -or
+                -not (Test-AL2TradeoffSettings $check.dense_nrd $denseNrd) -or $denseNrd -le $nrd -or
+                -not (Test-AL2TradeoffNumber $check.dense_rms_waves) -or $check.dense_rms_waves -lt 0) { return }
+            $base = $values[[int]$field]
+            if ([Math]::Abs($base - $check.dense_rms_waves) / [Math]::Max(1e-6,$base) -gt 0.1) { return }
+            $seen[[int]$field] = $true
+        }
+    }
+    $worst = ($values.Values | Measure-Object -Maximum).Maximum
+    return [pscustomobject]@{id=$id; ttl_mm=[double]$ttl; worst_field_rms_waves=[double]$worst}
+}
+
+function Get-AL2VerifiedTradeoff {
+    param($Candidates, $Spec)
+    $points = @(foreach ($candidate in $Candidates) { Get-AL2VerifiedTradeoffPoint $candidate $Spec })
+    $front = @(
+        $bestRms = [double]::PositiveInfinity
+        $bestLength = $null
+        foreach ($point in @($points | Sort-Object ttl_mm,worst_field_rms_waves,id -CaseSensitive)) {
+            # Shorter designs precede this one. An exact tie with the same
+            # length is nondominated too, while a tie with a shorter design is not.
+            if ($point.worst_field_rms_waves -lt $bestRms -or
+                ($point.worst_field_rms_waves -eq $bestRms -and $point.ttl_mm -eq $bestLength)) {
+                $bestRms = $point.worst_field_rms_waves
+                $bestLength = $point.ttl_mm
+                $point
+            }
+        }
+    )
+    return [pscustomobject]@{objectives=@('ttl_mm','worst_field_rms_waves'); eligible_count=$points.Count; front=$front}
+}

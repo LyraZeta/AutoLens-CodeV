@@ -13,8 +13,13 @@ function Get-AL2Sources {
     $requestedFamily=[string](Get-AL2Setting $spec 'structure.architecture' 'auto')
     if($requestedFamily -in @('fisheye','reflective','catadioptric')){throw ('UNSUPPORTED_OPTICAL_BACKEND: '+[string](Get-AL2Setting $spec 'architecture_plan.reason' 'This family requires an independent projection/reflection backend.'))}
     $native=New-Object 'System.Collections.Generic.List[object]';$excluded=New-Object 'System.Collections.Generic.List[object]'
-    $paths=New-Object 'System.Collections.Generic.List[string]';$seen=@{};$dirs=@($opt.seed_dirs)
+    $paths=New-Object 'System.Collections.Generic.List[string]';$dirs=@($opt.seed_dirs)
+    $acceptedFiles=@{};$duplicateSources=0
+    # The static parser emits the exact text that IN will receive. Keep case,
+    # materials, commands and numbers intact, even for similarly named lenses.
+    $staticPrescriptions=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach($file in @($opt.seed_files)){if($file){[void]$paths.Add([string]$file)}}
+    $explicitPathCount=$paths.Count
     if($opt.discover_project_seeds){
         $requestSources=Get-AL2Setting $Request.Requirements 'sources' @();$inferred=@()
         foreach($source in $requestSources){if($source -is [string] -and [IO.File]::Exists($source)){
@@ -38,21 +43,29 @@ function Get-AL2Sources {
         }
         foreach($file in @($files|Where-Object{$_.Name -notmatch '\.\d+\.len$|Rejected|Interrupted'}|Sort-Object @{Expression={if($_.Name -match 'Pending|Optimized|Result'){0}else{1}}},@{Expression='LastWriteTime';Descending=$true}|Select-Object -First 40)){[void]$paths.Add($file.FullName)}
     }
-    foreach($path in $paths){
+    for($pathIndex=0;$pathIndex -lt $paths.Count;$pathIndex++){
         Assert-AL2Active
+        $path=$paths[$pathIndex]
         try{
             if(-not [IO.File]::Exists($path)){throw 'Seed file does not exist.'}
+            $extension=[IO.Path]::GetExtension($path).ToLowerInvariant()
+            if($extension -notin @('.len','.seq')){throw 'Only LEN or statically checked prescription SEQ is accepted.'}
             $hash=(Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
-            if($seen.ContainsKey($hash)){continue};$seen[$hash]=$true
-            $extension=[IO.Path]::GetExtension($path).ToLowerInvariant();$text=$null
+            $fileKey=$extension+$hash
+            if($acceptedFiles.ContainsKey($fileKey)){$duplicateSources++;continue}
+            $text=$null;$elements=0
             if($extension -eq '.seq'){
                 $text=[IO.File]::ReadAllText($path)
                 $checked=Test-AutoLensStaticPrescription -Text $text -Spec $spec
                 if(-not $checked.Valid){throw ('Unsafe/non-prescription SEQ: '+$checked.Reason)}
                 $text=$checked.NormalizedText;if(-not $text){$text=$checked.PrescriptionText}
                 if(-not $text){throw 'Static parser did not return a normalized prescription.'}
-            }elseif($extension -ne '.len'){throw 'Only LEN or statically checked prescription SEQ is accepted.'}
-            [void]$native.Add([pscustomobject]@{Id=('seed_'+$hash.Substring(0,10));Title=[IO.Path]::GetFileNameWithoutExtension($path);SourceType=$(if($extension -eq '.len'){'native_len'}else{'static_seq'});SourcePath=$path;SourceSha256=$hash;PrescriptionText=$text;Elements=0;VariantIndex=0})
+                $elements=$checked.Elements
+                if(-not $staticPrescriptions.Add($text)){$duplicateSources++;$acceptedFiles[$fileKey]=$true;continue}
+            }
+            $acceptedFiles[$fileKey]=$true
+            $origin=if($pathIndex -lt $explicitPathCount){'seed_files'}else{'discovered_seed'}
+            [void]$native.Add([pscustomobject]@{Id=('seed_'+$hash.Substring(0,10));Title=[IO.Path]::GetFileNameWithoutExtension($path);SourceType=$(if($extension -eq '.len'){'native_len'}else{'static_seq'});SourcePath=$path;SourceSha256=$hash;PrescriptionText=$text;Elements=$elements;VariantIndex=0;SourceOrigin=$origin})
         }catch{[void]$excluded.Add([pscustomobject]@{source=$path;reason=$_.Exception.Message})}
     }
     $proxy=Copy-AL2Object $spec;$proxy.efl_mm=[Math]::Abs($spec.efl_mm)
@@ -92,34 +105,96 @@ function Get-AL2Sources {
         if($generated.Count -eq 0 -and $generationReasons.Count -eq 0){$generationReasons+=,'No generated structure passed geometry and real-ray screening within the requested construction/trial budget.'}
         $generationReasons=@($generationReasons|Select-Object -Unique)
     }
-    $library=@($native.ToArray())+@($catalog.Entries)
-    $queue=New-Object 'System.Collections.Generic.List[object]';$limit=[int]$opt.max_candidates
-    # A user-supplied seed has first priority. Otherwise begin with a family-
-    # compatible, physically screened generated structure, then interleave the
-    # catalog. A one-candidate run must not spend its budget on an unsuitable
-    # catalog entry while never reaching the requested generated family.
-    $i=0;$j=0
-    if($native.Count -gt 0 -and $queue.Count -lt $limit){[void]$queue.Add($library[$i]);$i++}
-    while($queue.Count -lt $limit -and ($i -lt $library.Count -or $j -lt $generated.Count)){
-        if($queue.Count -lt $limit -and $j -lt $generated.Count){[void]$queue.Add($generated[$j]);$j++}
-        if($queue.Count -lt $limit -and $i -lt $library.Count){[void]$queue.Add($library[$i]);$i++}
+    $uniqueCatalog=@(foreach($entry in $catalog.Entries){
+        Assert-AL2Active
+        # Patent records share container files. Compare each parsed record, never the container.
+        if($entry.PrescriptionText -and -not $staticPrescriptions.Add($entry.PrescriptionText)){$duplicateSources++;continue}
+        $entry
+    })
+    # Generated entries carry their own optimization stages and architecture gates.
+    # Identical IN text with a different gate (or a plain static import) is a separate start.
+    $generatedPolicies=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    $uniqueGenerated=@(foreach($entry in $generated){
+        Assert-AL2Active
+        $text=[string]$entry.PrescriptionText
+        if($text){
+            if(-not $generatedPolicies.ContainsKey($text)){
+                $generatedPolicies[$text]=[Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+            }
+            $policy=Get-AL2Setting $entry 'GenerationDetails.architecture'
+            $policyText=ConvertTo-Json -InputObject $policy -Depth 64 -Compress
+            if(-not $generatedPolicies[$text].Add($policyText)){$duplicateSources++;continue}
+        }
+        $entry
+    })
+    $variantLimit=[int]$opt.material_variants
+    if(Get-AL2Setting $spec.materials 'fixed_material_sequence_required' $false){$variantLimit=0}
+    $queue=@(Get-AL2SourceQueue -Native $native.ToArray() -Catalog $uniqueCatalog -Generated $uniqueGenerated -Limit $opt.max_candidates -VariantLimit $variantLimit)
+    $slot=0
+    $selection=@(foreach($entry in $queue){
+        $slot++
+        $origin=$entry.SourceOrigin
+        if(-not $origin){$origin=if($entry.SourceType -eq 'generated'){'generator'}else{'catalog'}}
+        $baseId=if($entry.BaseId){$entry.BaseId}else{$entry.Id}
+        [pscustomobject]@{
+            slot=$slot; id=$entry.Id; source_type=$entry.SourceType; source=$entry.SourcePath
+            origin=$origin; base_id=$baseId; variant_index=[int]$entry.VariantIndex
+        }
+    })
+    $summary=[pscustomobject]@{
+        native_found=$native.Count; generated=$generated.Count; catalog=$catalog.Counts; queued=$queue.Count
+        duplicate_sources_skipped=$duplicateSources; queue_selection=$selection
+        generation_error=$generationError; generation_time_budget_s=$generationBudget
+        generation_elapsed_seconds=$generationElapsed; generation_diagnostics_path=$generationDiagnosticsPath
+        generation_reasons=$generationReasons; architecture_plan=(Get-AL2Setting $spec 'architecture_plan')
+        excluded=@($excluded.ToArray()); catalog_exclusion_count=$catalog.Excluded.Count
     }
-    # Discrete real-material / curvature restarts have their own identity and provenance.
-    # A native_variant is restored through RES, so its base must be a binary LEN.
-    $variantBases=@($native.ToArray()|Where-Object{$_.SourceType -eq 'native_len'})
-    if($variantBases.Count -gt 0 -and $opt.material_variants -gt 0 -and -not (Get-AL2Setting $spec.materials 'fixed_material_sequence_required' $false)){
-        # Preserve the original seed, plus a synthesized candidate when one
-        # exists. A two-candidate seed-only run can still try one material plan.
-        $protected=1;if($generated.Count -gt 0 -and $queue.Count -gt 1){$protected=2}
-        $variants=[Math]::Min([int]$opt.material_variants,[Math]::Max(0,$limit-$protected))
-        $variantStart=[Math]::Max($protected,$queue.Count-$variants)
-        for($v=1;$v -le $variants;$v++){
-            $entry=Copy-AL2Object $variantBases[0];$entry.Id=$entry.Id+'_restart'+$v;$entry.SourceType='native_variant';$entry.VariantIndex=$v
-            $slot=$variantStart+$v-1
-            if($slot -lt $queue.Count){$queue[$slot]=$entry}elseif($queue.Count -lt $limit){[void]$queue.Add($entry)}
+    return [pscustomobject]@{Entries=$queue;Summary=$summary}
+}
+function Get-AL2SourceQueue {
+    param([object[]]$Native,[object[]]$Catalog,[object[]]$Generated,[int]$Limit,[int]$VariantLimit)
+    $library=@($Native)+@($Catalog)
+    $queue=New-Object 'Collections.Generic.List[object]'
+    $libraryIndex=0
+    $generatedIndex=0
+    if($Native.Count -gt 0){
+        $queue.Add($library[$libraryIndex]);$libraryIndex++
+    }
+    if($Generated.Count -gt 0 -and $queue.Count -lt $Limit){
+        $queue.Add($Generated[$generatedIndex]);$generatedIndex++
+    }
+    while($libraryIndex -lt $Native.Count -and $Native[$libraryIndex].SourceOrigin -eq 'seed_files' -and $queue.Count -lt $Limit){
+        $queue.Add($Native[$libraryIndex]);$libraryIndex++
+    }
+    $protected=$queue.Count
+    while($queue.Count -lt $Limit -and ($libraryIndex -lt $library.Count -or $generatedIndex -lt $Generated.Count)){
+        if($libraryIndex -lt $library.Count){
+            $queue.Add($library[$libraryIndex]);$libraryIndex++
+        }
+        if($generatedIndex -lt $Generated.Count -and $queue.Count -lt $Limit){
+            $queue.Add($Generated[$generatedIndex]);$generatedIndex++
         }
     }
-    return [pscustomobject]@{Entries=@($queue.ToArray());Summary=[pscustomobject]@{native_found=$native.Count;generated=$generated.Count;catalog=$catalog.Counts;queued=$queue.Count;generation_error=$generationError;generation_time_budget_s=$generationBudget;generation_elapsed_seconds=$generationElapsed;generation_diagnostics_path=$generationDiagnosticsPath;generation_reasons=$generationReasons;architecture_plan=(Get-AL2Setting $spec 'architecture_plan');excluded=@($excluded.ToArray());catalog_exclusion_count=$catalog.Excluded.Count}}
+    $firstBase=$queue | Where-Object {$_.SourceType -eq 'native_len'} | Select-Object -First 1
+    if($VariantLimit -gt 0 -and $null -ne $firstBase){
+        # Reserve the explicit inputs, the first generated seed, and at least one
+        # actual LEN parent. Only the unprotected tail can yield slots to restarts.
+        $protected=[Math]::Max($protected,$queue.IndexOf($firstBase)+1)
+        $variants=[Math]::Min($VariantLimit,$Limit-$protected)
+        $keep=$Limit-$variants
+        if($queue.Count -gt $keep){$queue.RemoveRange($keep,$queue.Count-$keep)}
+        $bases=@($queue | Where-Object {$_.SourceType -eq 'native_len'})
+        for($v=0;$v -lt $variants;$v++){
+            $parent=$bases[$v % $bases.Count]
+            $index=1+[int][Math]::Floor($v/$bases.Count)
+            $entry=Copy-AL2Object $parent
+            $entry | Add-Member -NotePropertyName BaseId -NotePropertyValue $parent.Id
+            $entry.Id=$parent.Id+'_restart'+$index
+            $entry.SourceType='native_variant';$entry.SourceOrigin='material_restart';$entry.VariantIndex=$index
+            $queue.Add($entry)
+        }
+    }
+    return $queue.ToArray()
 }
 function Get-AL2MeasurementScore($Measurement) {
     # Verification rows remain acceptance gates, but are not duplicate objectives.
@@ -411,7 +486,7 @@ function Set-AL2MaterialRestart {
     $lenses=@($Prescription.lenses);if($lenses.Count -lt 1){return $null}
     if(Get-AL2Setting $Spec.materials 'fixed_material_sequence_required' $false){throw 'Fixed ordered materials cannot enter a material substitution restart.'}
     $materialPool=Get-AL2SynthesisMaterialPool -Spec $Spec -WavelengthsNm ([double[]]$Spec.wavelengths_nm) -ReferenceIndex ([int]$Spec.reference_index)
-    $selection=Get-AL3MaterialRestartPlans -Prescription $Prescription -Spec $Spec -MaterialPool $materialPool
+    $selection=Get-AL3MaterialRestartPlans -Prescription $Prescription -Spec $Spec -MaterialPool $materialPool -MaxPlans ([Math]::Max(1,$Index))
     $plans=@($selection.Plans)
     if($Index -lt 1 -or $Index -gt $plans.Count){throw ('No distinct compatible material restart plan at index '+$Index+'. Available plans: '+$plans.Count)}
     $plan=$plans[$Index-1];$lens=@($lenses|Where-Object{$_.index -eq $plan.element})[0]
@@ -778,16 +853,42 @@ function Write-AL2Checkpoint($Request,$SourceSummary,[string]$State,[string]$Rea
     $script:AL2Counts.structure_unusable=@($ordered|Where-Object{$_.status -eq 'structure_unusable'}).Count
     $script:AL2Counts.optical_feasible=$script:AL2Counts.feasible
     $report=[pscustomobject][ordered]@{schema_version=2;name=$Request.Spec.name;started=$script:AL2Started;elapsed_seconds=$script:AL2Clock.Elapsed.TotalSeconds;state=$State;termination_reason=$Reason;assumptions=$Request.Assumptions;warnings=$Request.Warnings;unverified_requirements=Get-AL2Setting $Request.Spec 'unverified_requirements' @();source_summary=$SourceSummary;counts=$script:AL2Counts;candidates=$ordered;acceptance_note='A completed search is not proof of feasibility. All stated numerical constraints must pass independent verification; unknown detector, thermal and tolerance models remain explicit.'}
+    $tradeoff = Get-AL2VerifiedTradeoff -Candidates $ordered -Spec $Request.Spec
+    $report | Add-Member -NotePropertyName verified_tradeoff -NotePropertyValue $tradeoff
     Write-ALJson $report (Join-Path $script:AL2RunDir 'results.json')
     [void](Write-AL2Report -Report $report -Path (Join-Path $script:AL2RunDir 'report.html') -DataFileName 'results.json' -DataAlreadyWritten -Spec $Request.Spec)
     return $report
 }
 function Invoke-AutoLensSearch {
     param($Request,[string]$ConfigPath,[string]$OutDir,[string]$Root)
+    $directory = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutDir)
+    $lock = Open-AL2RunLock -Directory $directory -ConfigPath $ConfigPath
+    try {
+        $script:AL2RunDir = $directory
+        $script:AL2StatusSnapshot = $null
+        Invoke-AL2SearchInRunDirectory -Request $Request
+    } catch {
+        $failure = $_
+        $status = $script:AL2StatusSnapshot
+        if ($null -eq $status) {
+            $status = [ordered]@{completed=0;total=0;report_path=''}
+        }
+        $status.state = 'failed'
+        $status.phase = 'input_or_runtime'
+        $status.message = $failure.Exception.Message
+        try { Write-ALJson $status (Join-Path $directory 'status.json') }
+        catch { Write-Warning ('Could not save failure status: ' + $_.Exception.Message) }
+        throw $failure
+    } finally {
+        $script:AL2RunDir = $null
+        $script:AL2StatusSnapshot = $null
+        $script:AL2Clock = $null
+        $lock.Dispose()
+    }
+}
+function Invoke-AL2SearchInRunDirectory {
+    param($Request)
     $script:AL2Spec=$Request.Spec;$spec=$Request.Spec
-    $script:AL2RunDir=[IO.Path]::GetFullPath($OutDir)
-    [void][IO.Directory]::CreateDirectory($script:AL2RunDir)
-    if([IO.File]::Exists((Join-Path $script:AL2RunDir 'results.json'))){throw 'Output already contains a search. Choose a new run directory.'}
     $script:AL2Clock=[Diagnostics.Stopwatch]::StartNew();$script:AL2Started=(Get-Date).ToString('o')
     $script:AL2Cv=$null;$script:AL2Interrupted=$null;$script:AL2Total=[int]$spec.search_options.max_candidates
     $script:AL2Results=New-Object 'System.Collections.Generic.List[object]'
@@ -799,6 +900,7 @@ function Invoke-AutoLensSearch {
     Write-ALJson ([ordered]@{schema_version=2;document_type='autolens_run_request';requirements=$Request.Requirements;search=$Request.Search;source=$origin;overrides=Get-AL2Setting $Request.SourceDocument 'overrides' @();assumptions=$Request.Assumptions;architecture_plan=$spec.architecture_plan}) (Join-Path $script:AL2RunDir 'normalized_request.json')
     try{
         Set-AL2Status 'sourcing' '正在检索项目处方、结构库，并自动生成新的初始结构。'
+        Assert-AL2Active
         $sources=Get-AL2Sources -Request $Request -Directory $script:AL2RunDir
         $sourceSummary=$sources.Summary;$script:AL2Total=$sources.Entries.Count;$script:AL2Counts.generated=$sourceSummary.generated
         Write-ALJson $sourceSummary (Join-Path $script:AL2RunDir 'source_summary.json')
@@ -823,10 +925,8 @@ function Invoke-AutoLensSearch {
                 [void](Write-AL2Checkpoint $Request $sourceSummary 'running' 'search_in_progress')
             }
         }
-        $repairable=@($script:AL2Results.ToArray()|Where-Object{$_.measurement -and @($_.measurement.Prescription.lenses).Count -gt 0 -and $_.status -ne 'compute_failed' -and [IO.File]::Exists((Join-Path $_.directory 'search_state.len'))})
-        $bestForRefinement=@(Get-AL2OrderedCandidates -Candidates $repairable -Spec $spec|Select-Object -First 1)
-        if($bestForRefinement.Count -gt 0 -and [int]$spec.search_options.refinement_rounds -gt 0){
-            [void](Invoke-AL2Refinement -Candidate $bestForRefinement[0] -Spec $spec -Directory $bestForRefinement[0].directory)
+        Invoke-AL2RefinementPortfolio -Candidates $script:AL2Results.ToArray() -Spec $spec -SourceSummary $sourceSummary
+        if($sourceSummary.refinement.rounds_attempted -gt 0){
             [void](Write-AL2Checkpoint $Request $sourceSummary 'running' 'search_in_progress')
         }
         $retained=@(Get-AL2OrderedCandidates -Candidates @($script:AL2Results.ToArray()|Where-Object{$_.files.lens}) -Spec $spec|Select-Object -First ([int]$spec.search_options.keep_top))

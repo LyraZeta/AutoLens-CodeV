@@ -393,7 +393,7 @@ function Get-AutoLensCatalog {
     $targetWaves = @($Spec.wavelengths_nm | ForEach-Object { ConvertTo-AutoLensNumber ([string]$_) })
     if ($targetWaves.Count -eq 0 -or @($targetWaves | Where-Object { $_ -le 0 }).Count -gt 0) { throw 'Positive target wavelengths are required.' }
     $targetBand = Get-AutoLensBand $targetWaves
-    $lensRoot = Join-Path ([IO.Path]::GetFullPath($CodeVHome)) 'lens'
+    $lensRoot = [IO.Path]::Combine([IO.Path]::GetFullPath($CodeVHome), 'lens')
     $entries = New-Object 'System.Collections.Generic.List[object]'
     $excluded = New-Object 'System.Collections.Generic.List[object]'
     $metadata = New-Object 'System.Collections.Generic.List[object]'
@@ -403,7 +403,7 @@ function Get-AutoLensCatalog {
     $poolSize = [int](Get-AutoLensProperty $Spec 'catalog_pool_size' ([math]::Max(120, $runLimit * 10)))
     $poolSize = [math]::Min(600, [math]::Max(1, $poolSize))
     $counts = [ordered]@{ CatalogRecords = 0; PatentRecords = 0; ExampleFiles = 0; MetadataEligible = 0; PrescriptionChecked = 0; Accepted = 0; Excluded = 0; NotInspected = 0; PatentPoolLimit = $poolSize }
-    $patentPath = Join-Path $lensRoot 'patent.dat'
+    $patentPath = [IO.Path]::Combine($lensRoot, 'patent.dat')
     if (Test-Path -LiteralPath $patentPath -PathType Leaf) {
         $rows = @(Import-Csv -LiteralPath $patentPath -Delimiter "`t")
         foreach ($row in $rows) {

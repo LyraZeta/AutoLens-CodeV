@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "name": "Standalone visible triplet",
+  "efl_mm": 50,
+  "f_number": 10,
+  "half_field_deg": 5,
+  "fields_deg": [0, 3.5, 5],
+  "wavelengths_nm": [656.3, 546.1, 486.1],
+  "reference_index": 2,
+  "spectral_weights": [1, 2, 1],
+  "min_elements": 3,
+  "max_elements": 3,
+  "optimization_cycles": 3,
+  "max_total_length_mm": 100,
+  "min_back_focus_mm": 5
+}
